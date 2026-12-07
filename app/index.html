@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="en-AU">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Business Command Centre</title>
+<meta name="description" content="Manage, assess and monitor every part of your business in one place.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%27http://www.w3.org/2000/svg%27 viewBox=%270 0 32 32%27%3E%3Crect width=%2732%27 height=%2732%27 rx=%278%27 fill=%27%2314B8A6%27/%3E%3Cpath d=%27M5 16h5l4-10 5 20 4-10h4%27 fill=%27none%27 stroke=%27%230E1A2B%27 stroke-width=%273%27 stroke-linecap=%27round%27/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/styles.css">
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div id="sample-banner" class="demo-banner" hidden>You are viewing sample data for a fictional business. Change anything you like, or <a href="#/settings">clear it and start with your own</a>.</div>
+<div class="app">
+  <aside id="sidebar" class="side">
+    <div class="brand">
+      <div class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0E1A2B" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div>
+      <div><div class="brand-name">Command Centre</div><div class="brand-sub">Business OS</div></div>
+    </div>
+    <nav id="nav" aria-label="Modules"></nav>
+  </aside>
+  <div class="content">
+    <header class="top">
+      <button id="menu-toggle" class="icon-btn menu-btn" type="button" aria-label="Menu" aria-controls="sidebar" aria-expanded="false">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+      </button>
+      <div class="titles">
+        <p class="eyebrow" id="eyebrow"></p>
+        <h1 id="title">Dashboard</h1>
+      </div>
+      <div class="tools">
+        <form id="search-form" class="search" role="search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5B6472" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+          <label class="sr-only" for="global-search">Search everything</label>
+          <input id="global-search" type="search" placeholder="Search everything">
+        </form>
+        <a class="btn primary" href="#/assistant">Ask Assistant</a>
+      </div>
+    </header>
+    <main id="main" tabindex="-1">
+      <div id="view"></div>
+    </main>
+  </div>
+</div>
+<dialog id="modal" aria-label="Record form"></dialog>
+<div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+<noscript><p style="padding:24px">This app needs JavaScript turned on.</p></noscript>
+<script src="js/util.js"></script>
+<script src="js/schema.js"></script>
+<script src="js/seed.js"></script>
+<script src="js/store.js"></script>
+<script src="js/metrics.js"></script>
+<script src="js/assistant.js"></script>
+<script src="js/charts.js"></script>
+<script src="js/views.js"></script>
+<script src="js/app.js"></script>
+</body>
+</html>
