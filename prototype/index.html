@@ -1,0 +1,397 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Business Command Centre – Prototype</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --ground: #F5F6F8; --card: #FFFFFF; --line: #E3E6EB; --line-soft: #EEF0F3;
+    --ink: #111827; --muted: #5B6472; --accent: #0F766E; --accent-dark: #115E59;
+    --nav: #0E1A2B; --nav-ink: #C9D2DE; --nav-muted: #8E9BB0; --nav-active: #1D2C42; --teal: #14B8A6;
+    --amber: #D97706;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font-family: Inter, system-ui, sans-serif; }
+  a { color: var(--accent); } a:hover { color: var(--accent-dark); }
+  .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+  .app { display: flex; flex-wrap: wrap; min-height: 100vh; }
+  nav.side { flex: 1 1 240px; max-width: 100%; background: var(--nav); color: var(--nav-ink); padding: 24px 16px; display: flex; flex-direction: column; gap: 6px; }
+  @media (min-width: 900px) { nav.side { flex: 0 0 248px; } }
+  .brand { display: flex; align-items: center; gap: 10px; padding: 0 8px 20px; }
+  .brand-mark { width: 34px; height: 34px; border-radius: 9px; background: var(--teal); display: flex; align-items: center; justify-content: center; }
+  .brand-name { font-family: 'Space Grotesk', sans-serif; font-weight: 700; color: #fff; font-size: 16px; }
+  .brand-sub { font-size: 12px; color: var(--nav-muted); }
+  .nav-btn { text-align: left; border: 0; border-radius: 9px; padding: 11px 12px; font: 500 14px Inter, sans-serif; cursor: pointer; min-height: 44px; background: transparent; color: var(--nav-ink); }
+  .nav-btn:hover { background: #16243A; }
+  .nav-btn[aria-current="page"] { background: var(--nav-active); color: #fff; box-shadow: inset 3px 0 0 var(--teal); }
+  .nav-label { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--nav-muted); margin: 22px 12px 6px; }
+  .nav-more { display: flex; flex-direction: column; gap: 9px; padding: 0 12px; font-size: 13px; color: var(--nav-muted); }
+  main { flex: 999 1 560px; min-width: 0; padding: 24px 32px 48px; }
+  @media (max-width: 600px) { main { padding: 20px 16px 40px; } }
+  header.top { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 24px; }
+  .eyebrow { margin: 0; font-size: 13px; color: var(--muted); }
+  h1 { margin: 4px 0 0; font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 600; }
+  h2 { margin: 0; font-size: 17px; }
+  .tools { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+  .search { display: flex; align-items: center; gap: 8px; background: #fff; border: 1px solid var(--line); border-radius: 10px; padding: 0 12px; height: 40px; }
+  .search input { border: 0; outline: none; font: 14px Inter, sans-serif; width: 240px; max-width: 50vw; background: transparent; }
+  .avatar { width: 40px; height: 40px; border-radius: 50%; background: #CCFBF1; color: var(--accent); font-weight: 700; display: flex; align-items: center; justify-content: center; }
+  .btn { font: 600 13px Inter, sans-serif; border-radius: 8px; padding: 9px 14px; cursor: pointer; min-height: 36px; border: 1px solid var(--accent); background: #fff; color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #fff; }
+  .btn.ghost { border-color: #D5D9E0; color: #374151; }
+  .btn.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.done { background: #DCFCE7; color: #166534; border-color: #BBF7D0; }
+  .btn.chip { background: #F0FDFA; border-color: #99F6E4; }
+  .stack { display: flex; flex-direction: column; gap: 20px; }
+  .grid { display: grid; gap: 20px; }
+  .g200 { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); }
+  .g300 { grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); }
+  .g340 { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+  @media (max-width: 420px) { .g340, .g300 { grid-template-columns: 1fr; } }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; min-width: 0; }
+  .lbl { font-size: 12px; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); margin: 0; }
+  .big { font-family: 'Space Grotesk', sans-serif; font-size: 28px; font-weight: 600; margin: 6px 0 2px; }
+  .sub { margin: 0; font-size: 13px; color: var(--muted); }
+  .sub.good { color: #166534; } .sub.warn { color: #92400E; }
+  .meter { height: 6px; background: var(--line-soft); border-radius: 3px; margin-top: 10px; }
+  .meter > div { height: 6px; background: var(--accent); border-radius: 3px; }
+  .pill { display: inline-block; font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 999px; white-space: nowrap; }
+  .pill.good { background: #DCFCE7; color: #166534; } .pill.warn { background: #FEF3C7; color: #92400E; }
+  .pill.crit { background: #FEE2E2; color: #991B1B; } .pill.info { background: #E0F2FE; color: #075985; }
+  .row-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; }
+  .scroll { overflow-x: auto; }
+  table { width: 100%; border-collapse: collapse; font-size: 14px; }
+  th { text-align: left; font-size: 12px; color: var(--muted); font-weight: 600; padding: 10px 12px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  td { padding: 12px; border-bottom: 1px solid var(--line-soft); }
+  .num { text-align: right; }
+  .alert { display: flex; gap: 14px; align-items: flex-start; padding: 14px 0; border-top: 1px solid var(--line-soft); }
+  .alert-title { font-weight: 600; font-size: 14px; }
+  .alert-body { font-size: 13px; color: var(--muted); margin-top: 3px; line-height: 1.45; }
+  .bar-row { display: grid; grid-template-columns: 130px 1fr 40px; gap: 12px; align-items: center; padding: 7px 0; font-size: 14px; }
+  .bar-row.wide { grid-template-columns: 110px 1fr 80px; padding: 8px 0; }
+  .bar { height: 10px; background: var(--line-soft); border-radius: 5px; }
+  .bar > div { height: 10px; border-radius: 5px; }
+  .chat { display: flex; flex-direction: column; gap: 12px; }
+  .msg { max-width: 85%; padding: 12px 16px; font-size: 14px; line-height: 1.55; }
+  .msg.ai { align-self: flex-start; background: #F3F5F8; border-radius: 14px 14px 14px 4px; }
+  .msg.me { align-self: flex-end; background: var(--accent); color: #fff; border-radius: 14px 14px 4px 14px; max-width: 80%; }
+  .ask-row { display: flex; gap: 10px; }
+  .ask-row input { flex: 1; border: 1px solid #D5D9E0; border-radius: 10px; padding: 0 14px; height: 44px; font: 14px Inter, sans-serif; min-width: 0; }
+  .demo-banner { background: #FEF3C7; color: #92400E; font-size: 13px; padding: 8px 16px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="demo-banner">Prototype with sample data for a fictional business. Nothing here is connected to real accounts.</div>
+<div class="app">
+  <nav class="side" aria-label="Main">
+    <div class="brand">
+      <div class="brand-mark"><svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#0E1A2B" stroke-width="2.4" stroke-linecap="round" aria-hidden="true"><path d="M3 12h4l3-8 4 16 3-8h4"/></svg></div>
+      <div><div class="brand-name">Command Centre</div><div class="brand-sub">Business OS</div></div>
+    </div>
+    <div id="nav" style="display:flex;flex-direction:column;gap:6px"></div>
+    <p class="nav-label">More modules</p>
+    <div class="nav-more">
+      <span>People and HR</span><span>Operations</span><span>Inventory</span><span>Projects</span>
+      <span>Assets</span><span>Marketing</span><span>Strategy and goals</span><span>Documents</span>
+    </div>
+  </nav>
+  <main>
+    <header class="top">
+      <div>
+        <p class="eyebrow">Ridgeline Electrical · sample data · Mon 7 Dec 2026</p>
+        <h1 id="title">Good morning, Sam</h1>
+      </div>
+      <div class="tools">
+        <label class="search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#5B6472" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg>
+          <span class="sr-only">Search</span>
+          <input type="search" placeholder="Search customers, invoices, tasks">
+        </label>
+        <button type="button" class="btn primary" data-go="ask">Ask Assistant</button>
+        <div class="avatar" aria-label="Signed in as Sam Taylor">ST</div>
+      </div>
+    </header>
+    <div id="screen"></div>
+  </main>
+</div>
+
+<script>
+(function () {
+  // ---------- Sample data (fictional) ----------
+  const SCREENS = [
+    ['dash', 'Dashboard', 'Good morning, Sam'],
+    ['fin', 'Finance and cash', 'Finance and cash flow'],
+    ['sales', 'Customers and sales', 'Customers and sales'],
+    ['comp', 'Compliance and risk', 'Compliance and risk'],
+    ['ask', 'Assistant', 'Assistant']
+  ];
+
+  const ALERTS = [
+    { id: 'a1', cls: 'crit', level: 'Critical', title: 'Workers compensation renews in 14 days', body: 'Renewal quote not yet received. Cover lapses 21 Dec 2026.', btn: 'Create task' },
+    { id: 'a2', cls: 'warn', level: 'Cash', title: '3 invoices are over 60 days ($21,450)', body: 'Northside Builders, Lakeside Cafe and one other. Chasing them lifts the week-8 low.', btn: 'Send reminders' },
+    { id: 'a3', cls: 'warn', level: 'Customer', title: 'Northside Builders has gone quiet', body: 'No order in 54 days. They usually order every 21 days.', btn: 'Create task' },
+    { id: 'a4', cls: 'info', level: 'Upcoming', title: 'Q2 BAS due 28 Feb 2027', body: 'Estimated GST payable $38,200. $31,000 set aside so far.', btn: 'Create task' }
+  ];
+
+  const AREAS = [['Cash and liquidity', 68], ['Profitability', 81], ['Growth', 84], ['Customers', 76], ['Operations', 79], ['People', 71], ['Compliance and risk', 62], ['Strategy', 88]];
+
+  const CASH = {
+    base:  [184, 176, 191, 169, 158, 172, 165, 149, 161, 155, 170, 163, 178],
+    hire:  [184, 172, 183, 157, 142, 152, 141, 121, 129, 119, 130, 119, 130],
+    chase: [184, 186, 199, 179, 170, 182, 175, 162, 171, 165, 179, 172, 186]
+  };
+  const SCENARIOS = [['base', 'Base case'], ['hire', 'Hire 2 in January'], ['chase', 'Collect overdue invoices']];
+  const SCENARIO_NOTES = {
+    base: 'Base case: cash stays above the $140k buffer, with the lowest point of $149k in week 8 when Q2 BAS and two supplier runs land together.',
+    hire: 'If you hire an apprentice and a second electrician in January, cash drops below the buffer from week 8 and bottoms at $119k. Consider delaying one hire to March.',
+    chase: 'If the three invoices over 60 days are collected in the next fortnight, the week-8 low improves to $162k.'
+  };
+
+  const AGEING = [['Current', 61200], ['1 to 30 days', 12800], ['31 to 60 days', 4650], ['Over 60 days', 21450]];
+  const STAGES = [['Leads', '$210k', '24 deals', 100], ['Qualified', '$168k', '14 deals', 80], ['Quoted', '$154k', '9 deals', 73], ['Negotiation', '$80k', '4 deals', 38]];
+
+  const REGISTER = [
+    ['Test and tag, tools and leads', 'Safety', '2 Dec 2026', 'Jordan', 'Overdue', 'crit', 'due'],
+    ['Workers compensation insurance', 'Insurance', '21 Dec 2026', 'Sam', 'Due soon', 'crit', 'due'],
+    ['Van 2 registration', 'Vehicle', '9 Jan 2027', 'Priya', 'Due soon', 'warn', 'due'],
+    ['Super guarantee Q2', 'Tax', '28 Jan 2027', 'Bookkeeper', 'Scheduled', 'info', 'ok'],
+    ['Q2 BAS lodgement', 'Tax', '28 Feb 2027', 'Bookkeeper', 'Scheduled', 'info', 'ok'],
+    ['Electrical contractor licence', 'Licence', '14 Mar 2027', 'Sam', 'Current', 'good', 'ok'],
+    ['Public liability insurance ($20m)', 'Insurance', '30 Jun 2027', 'Sam', 'Current', 'good', 'ok']
+  ];
+  const FILTERS = [['all', 'All'], ['due', 'Needs action'], ['ok', 'On track']];
+
+  const QA = [
+    ['Why is my cash score amber?', 'Cash is $184k today, but the 13-week forecast dips to $149k in week 8, when Q2 BAS ($38k) and two supplier runs land together. Collecting the 3 invoices over 60 days ($21.4k) keeps you comfortably above your $140k buffer. Sources: bank feed, Xero invoices, BAS estimate.'],
+    ['Which customers are at risk?', 'Northside Builders (no order in 54 days, usually every 21) and Coastline Strata Group (2 complaints this month). Together they are 34% of revenue, so a call to each this week is worth it. Sources: CRM, Xero sales, service tickets.'],
+    ['Summarise this month', 'Revenue is $142.6k, 89% of target with 8 working days left. Gross margin held at 41.2%. The two deadlines needing action are the workers compensation renewal (21 Dec) and test and tag, which is overdue.']
+  ];
+
+  // ---------- State ----------
+  const state = {
+    screen: 'dash', done: {}, scen: 'base', filter: 'all',
+    chat: [{ who: 'ai', text: 'Morning Sam. Your health score is 78, up 4 points. Two things need you today: the workers compensation renewal and three invoices over 60 days.' }]
+  };
+
+  const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const money = (v) => '$' + v.toLocaleString('en-AU');
+
+  // ---------- Screens ----------
+  function dashboard() {
+    const alerts = ALERTS.map((a) => {
+      const d = !!state.done[a.id];
+      return `<div class="alert">
+        <span class="pill ${a.cls}" style="margin-top:2px">${a.level}</span>
+        <div style="flex:1;min-width:0"><div class="alert-title">${a.title}</div><div class="alert-body">${a.body}</div></div>
+        <button type="button" class="btn ${d ? 'done' : ''}" data-done="${a.id}">${d ? 'Done' : a.btn}</button>
+      </div>`;
+    }).join('');
+    const areas = AREAS.map(([n, s]) => `<div class="bar-row"><span>${n}</span><div class="bar"><div style="width:${s}%;background:${s >= 75 ? 'var(--accent)' : 'var(--amber)'}"></div></div><span style="font-weight:600;text-align:right">${s}</span></div>`).join('');
+    return `<div class="stack">
+      <div class="grid g300">
+        <section class="card" style="display:flex;gap:24px;align-items:center;flex-wrap:wrap">
+          <svg width="140" height="140" viewBox="0 0 140 140" role="img" aria-label="Business Health Score 78 out of 100">
+            <circle cx="70" cy="70" r="56" fill="none" stroke="#E6F4F1" stroke-width="14"/>
+            <circle cx="70" cy="70" r="56" fill="none" stroke="#0F766E" stroke-width="14" stroke-linecap="round" stroke-dasharray="274 352" transform="rotate(-90 70 70)"/>
+            <text x="70" y="76" text-anchor="middle" font-family="Space Grotesk, sans-serif" font-size="36" font-weight="700" fill="#111827">78</text>
+            <text x="70" y="98" text-anchor="middle" font-size="12" fill="#5B6472">out of 100</text>
+          </svg>
+          <div style="flex:1 1 200px">
+            <p class="lbl">Business Health Score</p>
+            <p style="margin:8px 0 6px;font-size:15px;line-height:1.5">Healthy, and up <strong style="color:#166534">4 points</strong> on November. Compliance and cash are holding the score back.</p>
+            <a href="#areas" style="font-size:14px;font-weight:600">See the eight areas</a>
+          </div>
+        </section>
+        <section class="card">
+          <p class="lbl">Cash in bank</p>
+          <p class="big">$184,320</p>
+          <p class="sub" style="margin-bottom:14px">Runway 11 weeks · minimum buffer $140k</p>
+          <svg viewBox="0 0 600 150" width="100%" height="110" role="img" aria-label="13-week cash forecast dipping to 149 thousand in week 8">
+            <line x1="0" y1="118" x2="600" y2="118" stroke="#B45309" stroke-width="1.5" stroke-dasharray="5 5"/>
+            <polyline points="20,36 65,52 110,22 155,66 200,88 245,60 290,74 335,106 380,82 425,94 470,64 515,78 560,48" fill="none" stroke="#0F766E" stroke-width="3" stroke-linejoin="round"/>
+            <circle cx="335" cy="106" r="6" fill="#B45309"/>
+          </svg>
+          <p class="sub warn" style="margin-top:6px">Lowest point $149k in week 8 (BAS and supplier runs)</p>
+        </section>
+      </div>
+      <div class="grid g200">
+        <div class="card"><p class="lbl">Revenue this month</p><p class="big">$142.6k</p><p class="sub">89% of $160k target</p><div class="meter"><div style="width:89%"></div></div></div>
+        <div class="card"><p class="lbl">Gross margin</p><p class="big">41.2%</p><p class="sub good">+1.8 pts vs last quarter</p></div>
+        <div class="card"><p class="lbl">Overdue debtors</p><p class="big">$38.9k</p><p class="sub warn">7 invoices · 3 over 60 days</p></div>
+        <div class="card"><p class="lbl">Sales pipeline</p><p class="big">$612k</p><p class="sub">51 open deals · 38% win rate</p></div>
+      </div>
+      <div class="grid g340">
+        <section class="card">
+          <div class="row-head"><h2>Needs attention today</h2><span class="pill crit">4 alerts</span></div>
+          ${alerts}
+        </section>
+        <section class="card" id="areas">
+          <h2 style="margin-bottom:14px">Health by area</h2>
+          ${areas}
+          <p class="sub" style="margin-top:12px;font-size:12px">Green 75+, amber 60 to 74, red under 60. Weights are adjustable.</p>
+        </section>
+      </div>
+      <section class="card">
+        <h2 style="margin-bottom:12px">Coming up in the next 60 days</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Date</th><th>What</th><th>Module</th><th>Status</th></tr></thead>
+          <tbody>
+            <tr><td>21 Dec 2026</td><td>Workers compensation policy renews</td><td>Compliance</td><td><span class="pill crit">Action needed</span></td></tr>
+            <tr><td>9 Jan 2027</td><td>Van 2 registration</td><td>Assets</td><td><span class="pill warn">Due soon</span></td></tr>
+            <tr><td>28 Jan 2027</td><td>Super guarantee Q2 payment ($14,880)</td><td>Tax</td><td><span class="pill info">Scheduled</span></td></tr>
+            <tr><td>3 Feb 2027</td><td>Quarterly goals review</td><td>Strategy</td><td><span class="pill info">Booked</span></td></tr>
+          </tbody>
+        </table></div>
+      </section>
+    </div>`;
+  }
+
+  function finance() {
+    const pts = CASH[state.scen].map((v, i) => (40 + i * 70) + ',' + (200 - (v - 140) * 3)).join(' ');
+    const scen = SCENARIOS.map(([k, l]) => `<button type="button" class="btn ghost ${state.scen === k ? 'on' : ''}" data-scen="${k}">${l}</button>`).join('');
+    const ageing = AGEING.map(([l, v], i) => `<div class="bar-row wide"><span>${l}</span><div class="bar" style="height:14px;border-radius:4px"><div style="height:14px;border-radius:4px;width:${Math.round(v / 612)}%;background:${i === 3 ? '#B45309' : 'var(--accent)'}"></div></div><span style="text-align:right;font-weight:600">${money(v)}</span></div>`).join('');
+    return `<div class="stack">
+      <section class="card">
+        <div class="row-head"><h2>13-week cash forecast</h2><div style="display:flex;gap:8px;flex-wrap:wrap">${scen}</div></div>
+        <svg viewBox="0 0 900 260" width="100%" height="260" role="img" aria-label="Cash forecast by week against the 140 thousand minimum">
+          <line x1="40" y1="200" x2="880" y2="200" stroke="#B45309" stroke-width="1.5" stroke-dasharray="6 6"/>
+          <text x="880" y="192" text-anchor="end" font-size="13" fill="#92400E">Minimum buffer $140k</text>
+          <polyline points="${pts}" fill="none" stroke="#0F766E" stroke-width="3.5" stroke-linejoin="round"/>
+          <text x="40" y="250" font-size="13" fill="#5B6472">Wk 1</text>
+          <text x="460" y="250" text-anchor="middle" font-size="13" fill="#5B6472">Wk 7</text>
+          <text x="880" y="250" text-anchor="end" font-size="13" fill="#5B6472">Wk 13</text>
+        </svg>
+        <p style="margin:8px 0 0;font-size:14px;color:#374151">${SCENARIO_NOTES[state.scen]}</p>
+      </section>
+      <div class="grid g340">
+        <section class="card"><h2 style="margin-bottom:8px">Profit and loss · December to date</h2>
+          <div class="scroll"><table>
+            <thead><tr><th>Line</th><th class="num">Actual</th><th class="num">Budget</th><th class="num">Variance</th></tr></thead>
+            <tbody>
+              <tr><td>Revenue</td><td class="num">$142,600</td><td class="num">$160,000</td><td class="num" style="color:#92400E">−11%</td></tr>
+              <tr><td>Cost of sales</td><td class="num">$83,850</td><td class="num">$96,000</td><td class="num" style="color:#166534">+13%</td></tr>
+              <tr><td>Gross profit</td><td class="num">$58,750</td><td class="num">$64,000</td><td class="num" style="color:#92400E">−8%</td></tr>
+              <tr><td>Overheads</td><td class="num">$31,200</td><td class="num">$33,500</td><td class="num" style="color:#166534">+7%</td></tr>
+              <tr><td style="font-weight:700">Net profit</td><td class="num" style="font-weight:700">$27,550</td><td class="num">$30,500</td><td class="num" style="color:#92400E">−10%</td></tr>
+            </tbody>
+          </table></div>
+        </section>
+        <section class="card"><h2 style="margin-bottom:14px">Debtors ageing</h2>
+          ${ageing}
+          <p class="sub" style="margin-top:14px">Debtor days 38 (target 30). Three invoices over 60 days total $21,450.</p>
+          <button type="button" class="btn" data-go="ask" style="margin-top:14px">Draft reminder emails</button>
+        </section>
+      </div>
+    </div>`;
+  }
+
+  function sales() {
+    const stages = STAGES.map(([n, v, c, w]) => `<div class="card"><p class="lbl">${n}</p><p class="big">${v}</p><p class="sub">${c}</p><div class="meter" style="margin-top:12px"><div style="width:${w}%"></div></div></div>`).join('');
+    return `<div class="stack">
+      <div class="grid g200">${stages}</div>
+      <section class="card">
+        <div class="row-head"><h2>Top customers · last 12 months</h2><span class="pill warn">Top 3 = 46% of revenue</span></div>
+        <div class="scroll"><table>
+          <thead><tr><th>Customer</th><th class="num">Revenue</th><th class="num">Share</th><th>Last order</th><th>Health</th></tr></thead>
+          <tbody>
+            <tr><td>Coastline Strata Group</td><td class="num">$318,400</td><td class="num">19%</td><td>2 Dec 2026</td><td><span class="pill warn">2 complaints</span></td></tr>
+            <tr><td>Northside Builders</td><td class="num">$254,100</td><td class="num">15%</td><td>14 Oct 2026</td><td><span class="pill crit">Gone quiet</span></td></tr>
+            <tr><td>Bayview Medical Centre</td><td class="num">$201,700</td><td class="num">12%</td><td>30 Nov 2026</td><td><span class="pill good">Healthy</span></td></tr>
+            <tr><td>Greenfield Schools</td><td class="num">$142,900</td><td class="num">9%</td><td>25 Nov 2026</td><td><span class="pill good">Healthy</span></td></tr>
+            <tr><td>Harbour Retail Park</td><td class="num">$98,300</td><td class="num">6%</td><td>4 Dec 2026</td><td><span class="pill good">Healthy</span></td></tr>
+          </tbody>
+        </table></div>
+      </section>
+      <div class="grid g200">
+        <div class="card"><p class="lbl">Customer retention</p><p class="big">91%</p><p class="sub">12-month rolling</p></div>
+        <div class="card"><p class="lbl">Net Promoter Score</p><p class="big">+52</p><p class="sub">38 responses this quarter</p></div>
+        <div class="card"><p class="lbl">Cost per lead</p><p class="big">$46</p><p class="sub">Google Ads is cheapest at $31</p></div>
+      </div>
+    </div>`;
+  }
+
+  function compliance() {
+    const rows = REGISTER.filter((r) => state.filter === 'all' || r[6] === state.filter)
+      .map(([item, type, due, owner, status, cls]) => `<tr><td>${item}</td><td>${type}</td><td>${due}</td><td>${owner}</td><td><span class="pill ${cls}">${status}</span></td></tr>`).join('');
+    const filters = FILTERS.map(([k, l]) => `<button type="button" class="btn ghost ${state.filter === k ? 'on' : ''}" data-filter="${k}">${l}</button>`).join('');
+    return `<div class="stack">
+      <div class="grid g200">
+        <div class="card"><p class="lbl">Overdue</p><p class="big" style="color:#991B1B">1</p><p class="sub">Test and tag, due 2 Dec</p></div>
+        <div class="card"><p class="lbl">Due in 30 days</p><p class="big" style="color:#92400E">2</p><p class="sub">Insurance, vehicle rego</p></div>
+        <div class="card"><p class="lbl">Lodged on time · FY27</p><p class="big">100%</p><p class="sub">BAS, PAYG, super</p></div>
+        <div class="card"><p class="lbl">Open high risks</p><p class="big" style="color:#991B1B">2</p><p class="sub">Both have owners</p></div>
+      </div>
+      <section class="card">
+        <div class="row-head"><h2>Compliance register</h2><div style="display:flex;gap:8px;flex-wrap:wrap">${filters}</div></div>
+        <div class="scroll"><table>
+          <thead><tr><th>Item</th><th>Type</th><th>Due</th><th>Owner</th><th>Status</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table></div>
+      </section>
+      <section class="card"><h2 style="margin-bottom:8px">Risk register</h2>
+        <div class="scroll"><table>
+          <thead><tr><th>Risk</th><th>Likelihood</th><th>Impact</th><th>Control</th><th>Rating</th></tr></thead>
+          <tbody>
+            <tr><td>Owner is the only person who prices jobs</td><td>Likely</td><td>Major</td><td>Train senior tech on quoting by March</td><td><span class="pill crit">High</span></td></tr>
+            <tr><td>Email accounts without multi-factor sign-in</td><td>Possible</td><td>Major</td><td>Turn on MFA for all 9 accounts</td><td><span class="pill crit">High</span></td></tr>
+            <tr><td>Cash squeeze in February</td><td>Possible</td><td>Moderate</td><td>Chase debtors, stagger supplier runs</td><td><span class="pill warn">Medium</span></td></tr>
+            <tr><td>Single supplier for switchboards</td><td>Unlikely</td><td>Moderate</td><td>Qualify a second supplier</td><td><span class="pill warn">Medium</span></td></tr>
+          </tbody>
+        </table></div>
+      </section>
+    </div>`;
+  }
+
+  function assistant() {
+    const msgs = state.chat.map((m) => `<div class="msg ${m.who}">${esc(m.text)}</div>`).join('');
+    const chips = QA.map(([q], i) => `<button type="button" class="btn chip" data-qa="${i}">${q}</button>`).join('');
+    return `<section class="card" style="max-width:860px;display:flex;flex-direction:column;gap:16px">
+      <div><h2>Business Assistant</h2><p class="sub" style="margin-top:4px;font-size:14px">Answers come from your own connected data, with the records they used.</p></div>
+      <div class="chat" aria-live="polite">${msgs}</div>
+      <div style="display:flex;flex-wrap:wrap;gap:8px">${chips}</div>
+      <form class="ask-row" id="ask-form">
+        <label class="sr-only" for="ask-input">Ask a question</label>
+        <input id="ask-input" type="text" placeholder="Ask anything about your business" autocomplete="off">
+        <button type="submit" class="btn primary" style="min-height:44px">Ask</button>
+      </form>
+    </section>`;
+  }
+
+  const RENDER = { dash: dashboard, fin: finance, sales: sales, comp: compliance, ask: assistant };
+
+  // ---------- Render + events ----------
+  function render() {
+    document.getElementById('nav').innerHTML = SCREENS.map(([k, label]) =>
+      `<button type="button" class="nav-btn" data-go="${k}" ${state.screen === k ? 'aria-current="page"' : ''}>${label}</button>`).join('');
+    document.getElementById('title').textContent = SCREENS.find((s) => s[0] === state.screen)[2];
+    document.getElementById('screen').innerHTML = RENDER[state.screen]();
+  }
+
+  document.addEventListener('click', (e) => {
+    const t = e.target.closest('button');
+    if (!t) return;
+    if (t.dataset.go) { state.screen = t.dataset.go; render(); window.scrollTo(0, 0); }
+    else if (t.dataset.done) { state.done[t.dataset.done] = true; render(); }
+    else if (t.dataset.scen) { state.scen = t.dataset.scen; render(); }
+    else if (t.dataset.filter) { state.filter = t.dataset.filter; render(); }
+    else if (t.dataset.qa) { const [q, a] = QA[+t.dataset.qa]; state.chat.push({ who: 'me', text: q }, { who: 'ai', text: a }); render(); }
+  });
+
+  document.addEventListener('submit', (e) => {
+    if (e.target.id !== 'ask-form') return;
+    e.preventDefault();
+    const q = document.getElementById('ask-input').value.trim();
+    if (!q) return;
+    state.chat.push({ who: 'me', text: q }, { who: 'ai', text: 'In the full product I would answer this from your connected accounting, CRM and HR data, and show the records I used. In this prototype, try one of the suggested questions.' });
+    render();
+    document.getElementById('ask-input').focus();
+  });
+
+  render();
+})();
+</script>
+</body>
+</html>
