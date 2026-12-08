@@ -23,6 +23,7 @@
     $('#title').textContent = current.page === 'dashboard' ? greeting(d) : mod ? mod.title : current.page === 'search' ? 'Search' : 'Alerts';
     $('#eyebrow').textContent = d.settings.businessName + ' · ' + U.fmtLongToday();
     $('#sample-banner').hidden = !d.meta.sample;
+    const u = VAULT.user(); $('#who').textContent = u ? u.name : '';
     renderNav(d);
     $('#view').innerHTML = view(d, current.page === 'search' ? current.q : current.sub);
     const s = $('#global-search'); if (current.page === 'search' && document.activeElement !== s) s.value = current.q;
@@ -36,7 +37,8 @@
 
   function renderNav(d) {
     const alerts = M.alerts(d);
-    const badge = { dashboard: alerts.filter((a) => a.level === 'crit').length, tasks: M.tasks(d).overdue.length, compliance: M.compliance(d).overdue.length };
+    const on = M.online(d);
+    const badge = { dashboard: alerts.filter((a) => a.level === 'crit').length, tasks: M.tasks(d).overdue.length, compliance: M.compliance(d).overdue.length, orders: on.toFulfil.length, enquiries: M.enquiries(d).fresh.length, reviews: M.reviews(d).unanswered.length };
     let html = '', group = null;
     MODULES.forEach((mo) => {
       if (mo.group && mo.group !== group) { group = mo.group; html += '<p class="nav-group">' + e(group) + '</p>'; }
@@ -60,7 +62,7 @@
   function openForm(coll, id, values) {
     const d = STORE.get(), S = SCHEMA[coll];
     const rec = values ? Object.assign({}, values) : id ? Object.assign({}, d[coll].find((x) => x.id === id)) : {};
-    if (!id) S.fields.forEach((f) => { if (rec[f.key] == null && f.def != null) rec[f.key] = typeof f.def === 'function' ? f.def() : f.def; });
+    if (!id) S.fields.forEach((f) => { if (rec[f.key] == null && f.def != null) rec[f.key] = typeof f.def === 'function' ? f.def(d) : f.def; });
     editing = { coll, id, rec };
     const fields = S.fields.map((f) => fieldHtml(f, rec, d)).join('');
     dlg().innerHTML = '<form method="dialog" class="modal-form" id="record-form" novalidate>' +
@@ -83,13 +85,17 @@
       const opts = (d[f.ref] || []).slice().sort((a, b) => (a.name || '').localeCompare(b.name || ''));
       input = '<select id="' + id + '" name="' + f.key + '"' + req + '><option value="">' + (f.required ? 'Choose…' : '— None —') + '</option>' + opts.map((o) => '<option value="' + o.id + '"' + (o.id === v ? ' selected' : '') + '>' + e(o.name) + '</option>').join('') + '</select>' +
         (f.ref === 'customers' ? '<small><button type="button" class="link-btn" data-act="quick-customer">+ New customer</button></small>' : '');
-    } else if (f.type === 'textarea') input = '<textarea id="' + id + '" name="' + f.key + '" rows="3">' + e(v) + '</textarea>';
+    } else if (f.type === 'textarea') input = '<textarea id="' + id + '" name="' + f.key + '" rows="' + (f.rows || 3) + '">' + e(v) + '</textarea>';
+    else if (f.type === 'image') {
+      input = '<input type="hidden" id="' + id + '" name="' + f.key + '" value="' + e(v) + '"><div class="img-field"><div class="img-prev">' + (v ? '<img src="' + e(v) + '" alt="">' : '<span>No photo</span>') + '</div>' +
+        '<div class="btn-row"><label class="btn ghost file-btn">' + (v ? 'Replace photo' : 'Upload photo') + '<input type="file" accept="image/*" data-act="image-pick" data-field="' + f.key + '"></label>' + (v ? '<button type="button" class="link-btn" data-act="image-remove" data-field="' + f.key + '">Remove</button>' : '') + '</div></div>';
+    }
     else {
       const type = { money: 'number', number: 'number', date: 'date', email: 'email', url: 'url' }[f.type] || 'text';
       const extra = (f.type === 'money' ? ' step="0.01" min="0" inputmode="decimal"' : '') + (f.min != null ? ' min="' + f.min + '"' : '') + (f.max != null ? ' max="' + f.max + '"' : '');
       input = (f.type === 'money' ? '<span class="money-in"><span>$</span>' : '') + '<input id="' + id + '" name="' + f.key + '" type="' + type + '" value="' + e(v) + '"' + req + extra + '>' + (f.type === 'money' ? '</span>' : '');
     }
-    return '<div class="field' + (f.type === 'textarea' ? ' wide' : '') + '" data-field="' + f.key + '"><label for="' + id + '">' + e(f.label) + (f.required ? ' <span class="req" aria-hidden="true">*</span>' : '') + '</label>' + input + (f.help ? '<small>' + e(f.help) + '</small>' : '') + '</div>';
+    return '<div class="field' + (f.type === 'textarea' || f.type === 'image' ? ' wide' : '') + '" data-field="' + f.key + '"><label for="' + id + '">' + e(f.label) + (f.required ? ' <span class="req" aria-hidden="true">*</span>' : '') + '</label>' + input + (f.help ? '<small>' + e(f.help) + '</small>' : '') + '</div>';
   }
 
   function readForm() {
@@ -115,7 +121,8 @@
     const missing = S.fields.filter((f) => f.required && (rec[f.key] === '' || rec[f.key] == null) && !(f.showIf && !f.showIf(rec)));
     const err = dlg().querySelector('.form-error');
     if (missing.length) { err.textContent = 'Please fill in: ' + missing.map((f) => f.label).join(', ') + '.'; err.hidden = false; const el = $('#record-form').elements[missing[0].key]; if (el) el.focus(); return; }
-    S.fields.forEach((f) => { if (f.showIf && !f.showIf(rec)) delete rec[f.key]; });
+    // Status-dependent dates (paid on, completed on…) are cleared when hidden; other hidden fields are kept
+    S.fields.forEach((f) => { if (f.showIf && !f.showIf(rec) && f.type === 'date') delete rec[f.key]; });
     const isNew = !editing.id;
     if (!rec.id) rec.id = U.uid();
     if (editing.parent && editing.coll === 'customers') editing.parent.values.customerId = rec.id;
@@ -175,6 +182,43 @@
         STORE.upsert('deals', deal); toast(deal.name + ' moved to ' + deal.stage + '.');
         break;
       }
+      case 'lock': AUTH.lock(); break;
+      case 'order-fulfil': {
+        const o = Object.assign({}, d.orders.find((x) => x.id === id), { status: 'Fulfilled' });
+        toast(STORE.upsert('orders', o) || o.number + ' marked fulfilled.'); break;
+      }
+      case 'enquiry-deal': {
+        const q = d.enquiries.find((x) => x.id === id);
+        const dealId = U.uid();
+        const custMatch = d.customers.find((c) => c.name.toLowerCase() === String(q.name).toLowerCase());
+        STORE.upsert('deals', { id: dealId, name: (refName(d, 'products', q.productId) || q.type) + ' – ' + q.name, customerId: custMatch ? custMatch.id : '', stage: q.status === 'Quoted' ? 'Quoted' : 'Qualified', value: Number(q.value) || 0, expectedClose: q.preferredDate || U.offset(30), source: 'Website', owner: d.settings.ownerName || '' });
+        STORE.upsert('enquiries', Object.assign({}, q, { dealId, status: q.status === 'New' ? 'Contacted' : q.status }));
+        toast('Added to the sales pipeline.'); break;
+      }
+      case 'post-done': {
+        const p = Object.assign({}, d.posts.find((x) => x.id === id), { status: 'Posted' });
+        STORE.upsert('posts', p); toast('Marked as posted. Add reach and clicks later via Edit.'); break;
+      }
+      case 'image-remove': { const h = $('#record-form').elements[t.dataset.field]; h.value = ''; editing.rec = readForm(); openForm(editing.coll, editing.id, editing.rec); break; }
+      case 'sf-download': download('index.html', STOREFRONT.build(d), 'text/html'); toast('Store page downloaded. Upload it to the store folder on GitHub.'); break;
+      case 'sf-copy': {
+        const html = STOREFRONT.build(d);
+        if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(html).then(() => toast('Page code copied (' + Math.round(html.length / 1024) + ' KB).'), () => toast('Copy was blocked by the browser. Use Download instead.'));
+        else toast('Copy is not available here. Use Download instead.');
+        break;
+      }
+      case 'sf-open': {
+        const url = URL.createObjectURL(new Blob([STOREFRONT.build(d)], { type: 'text/html' }));
+        const w = window.open(url, '_blank', 'noopener'); if (!w) toast('Your browser blocked the new tab. Use the preview below or Download.');
+        setTimeout(() => URL.revokeObjectURL(url), 60000); break;
+      }
+      case 'stripe-cancel': UI.importPreview = null; render(); break;
+      case 'stripe-import': {
+        const ip = UI.importPreview; if (!ip) break;
+        ip.rows.forEach((r) => STORE.upsert('orders', r));
+        UI.importPreview = null; UI.table.orders = Object.assign(UI.table.orders || {}, { filter: 'all' });
+        toast(ip.rows.length + ' orders imported.'); break;
+      }
       case 'whatif-reset': UI.whatIf = { extra: 0, collect: false }; render(); break;
       case 'ask': ask(t.dataset.val); break;
       case 'export': download('business-command-centre-backup-' + U.offset(0) + '.json', STORE.exportJSON(), 'application/json'); toast('Backup downloaded.'); break;
@@ -192,7 +236,7 @@
 
   document.addEventListener('change', (ev) => {
     const t = ev.target;
-    if (t.closest('#record-form')) { updateShowIf(); return; }
+    if (t.closest('#record-form') && t.dataset.act !== 'image-pick') { updateShowIf(); return; }
     const act = t.dataset.act;
     if (act === 'toggle-done') {
       const d = STORE.get(); const coll = t.dataset.coll;
@@ -202,6 +246,17 @@
       toast(msg || (t.checked ? 'Marked done.' : 'Reopened.'));
     } else if (act === 'whatif-collect') { UI.whatIf.collect = t.checked; render(); }
     else if (act === 'whatif-extra') { UI.whatIf.extra = Math.max(0, Number(t.value) || 0); render(); }
+    else if (act === 'image-pick' && t.files && t.files[0]) {
+      resizeImage(t.files[0], 900).then((url) => {
+        const h = $('#record-form').elements[t.dataset.field]; h.value = url;
+        editing.rec = readForm(); openForm(editing.coll, editing.id, editing.rec);
+      }).catch((err) => toast(err.message));
+    }
+    else if (act === 'stripe-csv' && t.files && t.files[0]) {
+      const reader = new FileReader();
+      reader.onload = () => { try { UI.importPreview = IMPORTER.stripe(STORE.get(), reader.result); render(); } catch (err) { toast('Import failed: ' + err.message); } };
+      reader.readAsText(t.files[0]);
+    }
     else if (act === 'import' && t.files && t.files[0]) {
       const reader = new FileReader();
       reader.onload = () => { try { STORE.importJSON(reader.result); UI.chat = []; toast('Backup imported.'); } catch (err) { toast('Import failed: ' + err.message); } };
@@ -233,6 +288,18 @@
       });
       patch.weights = weights;
       STORE.setSettings(patch); toast('Settings saved.');
+    } else if (f.dataset.act === 'site-form') {
+      ev.preventDefault();
+      const patch = {}; Array.from(f.elements).forEach((el) => { if (el.name) patch[el.name] = el.value.trim(); });
+      STORE.setSite(patch); toast('Website settings saved.');
+    } else if (f.dataset.act === 'autolock-form') {
+      ev.preventDefault(); STORE.setSettings({ autoLockMinutes: Number(f.elements.autoLockMinutes.value) }); toast('Saved.');
+    } else if (f.dataset.act === 'password-form') {
+      ev.preventDefault();
+      const E = f.elements;
+      if (E.next.value.length < 10) { toast('Use a new password of at least 10 characters.'); return; }
+      if (E.next.value !== E.confirm.value) { toast('The new passwords do not match.'); return; }
+      VAULT.changePassword(E.current.value, E.next.value, STORE.get()).then(() => { f.reset(); toast('Password changed.'); }).catch((err) => toast(err.message));
     } else if (f.id === 'search-form') {
       ev.preventDefault(); const q = $('#global-search').value.trim();
       if (q) location.hash = '#/search?q=' + encodeURIComponent(q);
@@ -249,6 +316,21 @@
     render();
     const i = $('#ask-input'); if (i) i.focus();
     const c = document.querySelector('.chat'); if (c) c.lastElementChild.scrollIntoView({ block: 'nearest' });
+  }
+
+  function resizeImage(file, max) {
+    return new Promise((resolve, reject) => {
+      if (!/^image\//.test(file.type)) return reject(new Error('Please choose an image file.'));
+      const img = new Image(), url = URL.createObjectURL(file);
+      img.onload = () => {
+        const scale = Math.min(1, max / Math.max(img.width, img.height));
+        const c = document.createElement('canvas'); c.width = Math.round(img.width * scale); c.height = Math.round(img.height * scale);
+        const ctx = c.getContext('2d'); ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, c.width, c.height); ctx.drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url); resolve(c.toDataURL('image/jpeg', 0.82));
+      };
+      img.onerror = () => { URL.revokeObjectURL(url); reject(new Error('That image could not be read.')); };
+      img.src = url;
+    });
   }
 
   function download(name, text, type) {
@@ -272,10 +354,27 @@
   }
 
   /* ---------- Start ---------- */
-  STORE.load();
-  STORE.onChange(render);
-  window.addEventListener('hashchange', () => { render(); window.scrollTo(0, 0); const m = $('#main'); if (m) m.focus({ preventScroll: true }); });
-  $('#menu-toggle').addEventListener('click', () => { const n = $('#sidebar'); const open = n.classList.toggle('open'); $('#menu-toggle').setAttribute('aria-expanded', open); });
-  $('#nav').addEventListener('click', (ev) => { if (ev.target.closest('a')) { $('#sidebar').classList.remove('open'); $('#menu-toggle').setAttribute('aria-expanded', 'false'); } });
-  render();
+  let started = false;
+  function startApp() {
+    if (started) return; started = true;
+    STORE.onChange(() => { if (VAULT.isUnlocked()) render(); });
+    STORE.onSaveError((err) => toast('Could not save: ' + err.message + ' Export a backup now.'));
+    window.addEventListener('hashchange', () => { if (!VAULT.isUnlocked()) return; render(); window.scrollTo(0, 0); const m = $('#main'); if (m) m.focus({ preventScroll: true }); });
+    $('#menu-toggle').addEventListener('click', () => { const n = $('#sidebar'); const open = n.classList.toggle('open'); $('#menu-toggle').setAttribute('aria-expanded', open); });
+    $('#nav').addEventListener('click', (ev) => { if (ev.target.closest('a')) { $('#sidebar').classList.remove('open'); $('#menu-toggle').setAttribute('aria-expanded', 'false'); } });
+  }
+  AUTH.boot({
+    onUnlock(data, isNew) {
+      startApp();
+      STORE.init(data);
+      if (isNew) location.hash = '#/dashboard';
+      render();
+      if (isNew) toast('Your login is set up. Your data is now encrypted on this device.');
+    },
+    onLock() {
+      if (dlg().open) closeForm();
+      STORE.clear(); UI.chat = []; UI.importPreview = null;
+      $('#view').innerHTML = ''; $('#nav').innerHTML = '';
+    }
+  });
 })();

@@ -4,6 +4,12 @@
   const mc = (v) => U.money(v, { compact: true });
 
   const INTENTS = [
+    { re: /\borders?\b|online|\bstore\b|\bshop\b|e-?commerce|fulfil/, fn: online },
+    { re: /\breviews\b|rating|reputation|\bstars?\b/, fn: reviews },
+    { re: /enquir|booking|\bbook\b|request/, fn: enquiries },
+    { re: /social|\bposts?\b|instagram|facebook|linkedin|newsletter|content/, fn: social },
+    { re: /\bseo\b|website|search engine|google search/, fn: seo },
+    { re: /performance review|staff review|\bstaff\b|\bteam\b|certific/, fn: people },
     { re: /health|score|overall|how (are|is) (we|the business) (doing|going)/, fn: health },
     { re: /cash|runway|bank|forecast|afford|buffer/, fn: cash },
     { re: /overdue|debtor|owe|owing|unpaid|invoice|chase|receivable/, fn: debtors },
@@ -121,13 +127,45 @@
     return g.live.length + ' active goals, ' + U.pct(g.onTrackPct) + ' on track, average progress ' + U.pct(g.avgProgress) + '. ' + g.live.filter((x) => x.status !== 'On track').map((x) => x.title + ' is ' + String(x.status).toLowerCase() + ' (' + x.progress + '%)').join('; ') + '.';
   }
 
+  function online(d) {
+    const o = M.online(d);
+    let s = 'Online sales in the last 30 days: ' + m(o.rev30) + ' from ' + o.orders30 + ' orders (average ' + m(o.aov) + ')' + (o.change != null ? ', ' + (o.change >= 0 ? 'up ' : 'down ') + U.pct(Math.abs(o.change)) + ' on the 30 days before' : '') + '. ';
+    s += o.toFulfil.length ? o.toFulfil.length + ' to fulfil: ' + o.toFulfil.map((x) => x.number + ' ' + x.customerName).join('; ') + '. ' : 'Nothing is waiting to be fulfilled. ';
+    if (o.top.length) s += 'Best sellers (90 days): ' + o.top.slice(0, 3).map((t) => t.name + ' ' + mc(t.rev)).join(', ') + '. ';
+    if (o.outOfStock.length) s += 'Out of stock online: ' + o.outOfStock.map((p) => p.name).join(', ') + '. ';
+    if (o.missingLink.length) s += o.missingLink.length + ' items need a Stripe payment link before customers can buy them.';
+    return s.trim();
+  }
+
+  function reviews(d) {
+    const r = M.reviews(d);
+    if (!r.count) return 'No reviews are recorded yet. Add them under Reviews.';
+    return 'Average rating ' + r.avg.toFixed(1) + ' stars from ' + r.count + ' reviews (' + U.pct(r.fivePct) + ' five-star; last 90 days ' + r.recentAvg.toFixed(1) + '). ' + (r.unanswered.length ? 'Needs a reply: ' + r.unanswered.map((x) => x.customer + ' (' + x.rating + '★, ' + x.platform + ')').join('; ') + '.' : 'Every recent review has a reply.');
+  }
+
+  function enquiries(d) {
+    const q = M.enquiries(d);
+    return q.open.length + ' enquiries are open, worth about ' + m(q.openValue) + '. ' + (q.fresh.length ? 'New and not yet answered: ' + q.fresh.map((x) => x.name + ' (' + String(x.type).toLowerCase() + (x.preferredDate ? ', wants ' + U.fmtDate(x.preferredDate) : '') + ')').join('; ') + '. ' : '') + 'Win rate on closed enquiries is ' + U.pct(q.winRate) + '.';
+  }
+
+  function social(d) {
+    const so = M.social(d);
+    return so.p30.length + ' posts in the last 30 days reached ' + U.num(so.reach30) + ' people and got ' + U.num(so.clicks30) + ' clicks. ' + (so.byChannel.length ? 'Biggest reach: ' + so.byChannel[0].label + '. ' : '') + (so.upcoming.length ? 'Planned for the next 2 weeks: ' + so.upcoming.map((p) => p.channel + ' on ' + U.fmtDate(p.date)).join('; ') + '. ' : 'Nothing planned for the next 2 weeks. ') + (so.missed.length ? so.missed.length + ' scheduled posts were not marked as posted.' : '');
+  }
+
+  function seo(d) {
+    const s = M.seo(d);
+    const todo = s.checks.filter((c) => !c.ok);
+    return 'The website checklist is ' + s.score + '% complete (' + s.passed + ' of ' + s.checks.length + '). ' + (todo.length ? 'Still to do: ' + todo.map((c) => c.text.replace(/ \(.*\)$/, '')).join('; ') + '.' : 'Everything is ticked off.');
+  }
+
   function summary(d) {
     const h = M.health(d), cur = M.monthPL(d, 0), al = M.alerts(d);
     return 'Health score ' + h.score + '/100. Cash ' + m(M.cash(d)) + '. Revenue this month ' + m(cur.revenue) + ' of a ' + m(d.settings.monthlyRevenueTarget) + ' target. ' +
       al.length + ' alerts need attention' + (al.length ? ', most urgent: ' + al.slice(0, 3).map((a) => a.title).join('; ') : '') + '.';
   }
 
-  const SUGGESTED = ['Summarise the business', 'How is cash looking?', 'Who owes us money?', 'Which customers are at risk?', "What's due in the next 30 days?", 'How are the team certificates?'];
+  const SUGGESTED = ['Summarise the business', 'How is cash looking?', 'How are online sales going?', 'Who owes us money?', 'Any new enquiries?', 'How are our reviews?', "What's due in the next 30 days?", 'What should I fix on the website?'];
 
   (typeof window !== 'undefined' ? window : globalThis).ASSIST = { answer, SUGGESTED };
 })();

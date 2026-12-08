@@ -3,6 +3,7 @@
   const pill = (cls, text) => '<span class="pill ' + cls + '">' + U.esc(text) + '</span>';
   const refName = (d, coll, id) => { const r = (d[coll] || []).find((x) => x.id === id); return r ? r.name : ''; };
 
+  const KINDS = ['Physical product', 'Service', 'Booking or quote', 'Digital product'];
   const LIKELIHOOD = ['1 – Rare', '2 – Unlikely', '3 – Possible', '4 – Likely', '5 – Almost certain'];
   const IMPACT = ['1 – Minor', '2 – Moderate', '3 – Significant', '4 – Major', '5 – Severe'];
 
@@ -67,6 +68,43 @@
       let s = { cls: map[r.status] || 'info', text: r.status || '' };
       if (r.status !== 'Done' && U.until(r.dueDate) < 0) s = { cls: 'crit', text: 'Overdue' };
       return s;
+    },
+    order(r) {
+      if (r.status === 'Fulfilled') return { cls: 'good', text: 'Fulfilled' };
+      if (r.status === 'Refunded' || r.status === 'Cancelled') return { cls: 'muted', text: r.status };
+      if (r.status === 'New') return { cls: 'info', text: 'Awaiting payment' };
+      const age = -U.until(r.date);
+      return { cls: age > 2 ? 'crit' : 'warn', text: 'To fulfil' + (age > 0 ? ' · ' + age + 'd' : '') };
+    },
+    enquiry(r) {
+      if (['Won', 'Booked'].includes(r.status)) return { cls: 'good', text: r.status };
+      if (r.status === 'Lost') return { cls: 'muted', text: 'Lost' };
+      if (r.status === 'New') { const age = -U.until(r.date); return { cls: age > 1 ? 'crit' : 'warn', text: 'New' + (age > 0 ? ' · ' + age + 'd' : '') }; }
+      return { cls: 'info', text: r.status };
+    },
+    review(r) {
+      if (String(r.response || '').trim()) return { cls: 'good', text: 'Replied' };
+      return { cls: Number(r.rating) <= 3 ? 'crit' : 'warn', text: 'Needs reply' };
+    },
+    discount(r) {
+      if (r.endDate && U.until(r.endDate) < 0) return { cls: 'muted', text: 'Expired' };
+      if (r.startDate && U.until(r.startDate) > 0) return { cls: 'info', text: 'Scheduled' };
+      if (Number(r.limit) && Number(r.uses) >= Number(r.limit)) return { cls: 'muted', text: 'Used up' };
+      if (r.endDate && U.until(r.endDate) <= 7) return { cls: 'warn', text: 'Ends in ' + U.until(r.endDate) + 'd' };
+      return { cls: 'good', text: 'Active' };
+    },
+    post(r) {
+      if (r.status === 'Posted') return { cls: 'good', text: 'Posted' };
+      const u = U.until(r.date);
+      if (u != null && u < 0) return { cls: 'crit', text: 'Missed' };
+      if (r.status === 'Scheduled') return { cls: 'info', text: u === 0 ? 'Today' : 'Scheduled' };
+      return { cls: 'muted', text: r.status || 'Idea' };
+    },
+    product(r) {
+      if (r.online !== 'Yes') return { cls: 'muted', text: 'Not online' };
+      if (r.type === 'Physical product' && (Number(r.stockQty) || 0) <= 0) return { cls: 'crit', text: 'Online · out of stock' };
+      if (r.type !== 'Booking or quote' && !/^https:\/\//i.test(r.stripeLink || '')) return { cls: 'warn', text: 'Online · no payment link' };
+      return { cls: 'good', text: 'Online' };
     },
     date(s, warnDays) {
       const u = U.until(s);
@@ -173,14 +211,27 @@
       label: 'Products and services', singular: 'product or service', sort: (a, b) => a.name.localeCompare(b.name),
       fields: [
         { key: 'name', label: 'Name', type: 'text', required: true },
-        { key: 'type', label: 'Type', type: 'select', options: ['Service', 'Product'], def: 'Service' },
-        { key: 'price', label: 'Price', type: 'money', required: true },
+        { key: 'type', label: 'Kind', type: 'select', options: KINDS, def: 'Service', help: 'Bookings and quotes show a request form on the store instead of a Buy button.' },
+        { key: 'category', label: 'Category', type: 'text' },
+        { key: 'price', label: 'Price (inc. GST)', type: 'money', required: true },
+        { key: 'priceLabel', label: 'Price wording (optional)', type: 'text', help: 'e.g. "from $2,450" or "per hour". Leave blank to show the price.' },
+        { key: 'compareAtPrice', label: 'Was price (optional)', type: 'money', help: 'Shown crossed out on the store when higher than the price.' },
         { key: 'unitCost', label: 'Cost to deliver', type: 'money' },
-        { key: 'unitsSoldMonth', label: 'Sold per month', type: 'number' }
+        { key: 'unitsSoldMonth', label: 'Sold per month (offline)', type: 'number' },
+        { key: 'online', label: 'Sell on the online store', type: 'select', options: ['No', 'Yes'], def: 'No' },
+        { key: 'summary', label: 'Short description (store card)', type: 'text', showIf: (r) => r.online === 'Yes' },
+        { key: 'description', label: 'Full description (store page)', type: 'textarea', showIf: (r) => r.online === 'Yes' },
+        { key: 'image', label: 'Photo', type: 'image', showIf: (r) => r.online === 'Yes' },
+        { key: 'stockQty', label: 'Stock available to sell online', type: 'number', showIf: (r) => r.type === 'Physical product' },
+        { key: 'stripeLink', label: 'Stripe Payment Link', type: 'url', showIf: (r) => r.online === 'Yes' && r.type !== 'Booking or quote', help: 'Create it in Stripe → Payment Links, then paste it here (starts with https://buy.stripe.com/).' },
+        { key: 'deliveryInfo', label: 'How the customer receives it', type: 'textarea', showIf: (r) => r.type === 'Digital product', help: 'Private note for you, e.g. the download link you set as the Stripe confirmation page.' },
+        { key: 'seoTitle', label: 'Search engine title (optional)', type: 'text', showIf: (r) => r.online === 'Yes' },
+        { key: 'seoDescription', label: 'Search engine description (optional)', type: 'text', showIf: (r) => r.online === 'Yes', help: 'About 120–155 characters.' }
       ],
-      columns: ['name', 'type', { key: 'price', num: true }, { key: 'unitCost', num: true },
+      columns: ['name', 'type', { key: 'price', num: true },
         { label: 'Margin', num: true, html: (r) => { const m = Number(r.price) ? (1 - Number(r.unitCost) / Number(r.price)) * 100 : 0; return '<span class="' + (m < 30 ? 't-warn' : '') + '">' + U.pct(m) + '</span>'; }, text: (r) => (Number(r.price) ? (1 - Number(r.unitCost) / Number(r.price)) * 100 : 0) },
-        { key: 'unitsSoldMonth', num: true }]
+        { label: 'Stock', num: true, text: (r) => r.type === 'Physical product' ? (Number(r.stockQty) || 0) : '' },
+        { label: 'Online', html: (r) => sp(STATUS.product(r)), text: (r) => STATUS.product(r).text }]
     },
     jobs: {
       label: 'Jobs', singular: 'job', sort: (a, b) => (a.status === 'Done') - (b.status === 'Done') || (a.dueDate || '').localeCompare(b.dueDate || ''),
@@ -337,8 +388,119 @@
     }
   };
 
+  Object.assign(SCHEMA, {
+    orders: {
+      label: 'Orders', singular: 'order', sort: (a, b) => (b.date || '').localeCompare(a.date || '') || (b.number || '').localeCompare(a.number || ''),
+      fields: [
+        { key: 'number', label: 'Order number', type: 'text', required: true, def: (d) => nextNumber(d.orders, 'number', 'ORD-', 1001) },
+        { key: 'date', label: 'Order date', type: 'date', required: true, def: () => U.offset(0) },
+        { key: 'customerName', label: 'Customer name', type: 'text', required: true },
+        { key: 'email', label: 'Customer email', type: 'email' },
+        { key: 'phone', label: 'Phone', type: 'text' },
+        { key: 'channel', label: 'Channel', type: 'select', options: ['Online store', 'Phone', 'In person', 'Marketplace'], def: 'Online store' },
+        { key: 'productId', label: 'Product or service', type: 'ref', ref: 'products' },
+        { key: 'qty', label: 'Quantity', type: 'number', def: 1, min: 1 },
+        { key: 'total', label: 'Total paid (inc. GST)', type: 'money', help: 'Leave at 0 to use price × quantity.' },
+        { key: 'discountCode', label: 'Discount code used', type: 'text' },
+        { key: 'status', label: 'Status', type: 'select', options: ['New', 'Paid', 'Fulfilled', 'Refunded', 'Cancelled'], def: 'Paid', help: 'Paid orders add a bank transaction and take physical items out of stock.' },
+        { key: 'fulfilment', label: 'Fulfilment', type: 'select', options: ['Ship', 'Pick up', 'Digital delivery', 'Book service'], def: 'Ship' },
+        { key: 'address', label: 'Delivery address', type: 'textarea', showIf: (r) => r.fulfilment === 'Ship' },
+        { key: 'tracking', label: 'Tracking number', type: 'text', showIf: (r) => r.fulfilment === 'Ship' },
+        { key: 'fulfilledDate', label: 'Fulfilled on', type: 'date', showIf: (r) => r.status === 'Fulfilled' },
+        { key: 'externalId', label: 'Stripe payment ID', type: 'text' },
+        { key: 'notes', label: 'Notes', type: 'textarea' }
+      ],
+      columns: ['number', { key: 'date' }, 'customerName', { label: 'Item', text: (r, d) => (refName(d, 'products', r.productId) || '—') + (Number(r.qty) > 1 ? ' × ' + r.qty : '') }, 'fulfilment', { key: 'total', num: true },
+        { label: 'Status', html: (r) => sp(STATUS.order(r)), text: (r) => STATUS.order(r).text }],
+      rowActions: [{ act: 'order-fulfil', label: 'Mark fulfilled', show: (r) => r.status === 'Paid' }]
+    },
+    enquiries: {
+      label: 'Enquiries and bookings', singular: 'enquiry', sort: (a, b) => (a.status === 'New') === (b.status === 'New') ? (b.date || '').localeCompare(a.date || '') : a.status === 'New' ? -1 : 1,
+      fields: [
+        { key: 'date', label: 'Received', type: 'date', required: true, def: () => U.offset(0) },
+        { key: 'name', label: 'Name', type: 'text', required: true },
+        { key: 'email', label: 'Email', type: 'email' },
+        { key: 'phone', label: 'Phone', type: 'text' },
+        { key: 'type', label: 'Type', type: 'select', options: ['Booking', 'Quote', 'Question'], def: 'Quote' },
+        { key: 'productId', label: 'About', type: 'ref', ref: 'products' },
+        { key: 'preferredDate', label: 'Preferred date', type: 'date' },
+        { key: 'message', label: 'Message', type: 'textarea' },
+        { key: 'status', label: 'Status', type: 'select', options: ['New', 'Contacted', 'Quoted', 'Booked', 'Won', 'Lost'], def: 'New' },
+        { key: 'value', label: 'Estimated value', type: 'money' }
+      ],
+      columns: [{ key: 'date' }, 'name', 'type', { label: 'About', text: (r, d) => refName(d, 'products', r.productId) || '—' }, { key: 'preferredDate' }, { key: 'value', num: true },
+        { label: 'Status', html: (r) => sp(STATUS.enquiry(r)), text: (r) => r.status }],
+      rowActions: [{ act: 'enquiry-deal', label: 'Add to pipeline', show: (r) => !r.dealId && !['Won', 'Lost'].includes(r.status) }]
+    },
+    discounts: {
+      label: 'Discount codes', singular: 'discount code', sort: (a, b) => (b.startDate || '').localeCompare(a.startDate || ''),
+      fields: [
+        { key: 'code', label: 'Code', type: 'text', required: true, help: 'Create the same promotion code in Stripe and allow promotion codes on your Payment Links.' },
+        { key: 'description', label: 'What it is for', type: 'text' },
+        { key: 'kind', label: 'Discount type', type: 'select', options: ['Percent', 'Amount'], def: 'Percent' },
+        { key: 'value', label: 'Value (% or $)', type: 'number', required: true },
+        { key: 'startDate', label: 'Starts', type: 'date', def: () => U.offset(0) },
+        { key: 'endDate', label: 'Ends', type: 'date', def: () => U.offset(30) },
+        { key: 'limit', label: 'Maximum uses (0 = no limit)', type: 'number', def: 0 },
+        { key: 'showOnSite', label: 'Advertise on the store', type: 'select', options: ['No', 'Yes'], def: 'No' }
+      ],
+      columns: ['code', 'description', { label: 'Discount', text: (r) => r.kind === 'Amount' ? U.money(r.value) + ' off' : (Number(r.value) || 0) + '% off' }, { key: 'endDate' },
+        { label: 'Times used', num: true, text: (r, d) => d.orders.filter((o) => String(o.discountCode || '').toUpperCase() === String(r.code || '').toUpperCase() && !['Refunded', 'Cancelled'].includes(o.status)).length },
+        { label: 'Status', html: (r, d) => sp(STATUS.discount(Object.assign({}, r, { uses: d.orders.filter((o) => String(o.discountCode || '').toUpperCase() === String(r.code || '').toUpperCase()).length }))), text: (r) => STATUS.discount(r).text }]
+    },
+    pages: {
+      label: 'Website pages', singular: 'page', sort: (a, b) => (Number(a.order) || 0) - (Number(b.order) || 0),
+      fields: [
+        { key: 'title', label: 'Page title', type: 'text', required: true },
+        { key: 'slug', label: 'Web address name', type: 'text', help: 'Short, lower case, e.g. "shipping". Made from the title if left blank.' },
+        { key: 'body', label: 'Content', type: 'textarea', help: 'Blank lines start new paragraphs. Start a line with "## " for a heading or "- " for a bullet point.', rows: 10 },
+        { key: 'menu', label: 'Show in the store menu', type: 'select', options: ['Yes', 'No'], def: 'No' },
+        { key: 'published', label: 'Published', type: 'select', options: ['Yes', 'No'], def: 'Yes' },
+        { key: 'order', label: 'Order in menu', type: 'number', def: 10 },
+        { key: 'seoDescription', label: 'Search engine description', type: 'text' }
+      ],
+      columns: ['title', { label: 'Address', text: (r) => '#' + (r.slug || '') }, 'menu', { label: 'Words', num: true, text: (r) => String(r.body || '').split(/\s+/).filter(Boolean).length },
+        { label: 'Status', html: (r) => pill(r.published === 'Yes' ? 'good' : 'muted', r.published === 'Yes' ? 'Published' : 'Draft'), text: (r) => r.published }]
+    },
+    posts: {
+      label: 'Social and content', singular: 'post', sort: (a, b) => (b.date || '').localeCompare(a.date || ''),
+      fields: [
+        { key: 'date', label: 'Date', type: 'date', required: true, def: () => U.offset(1) },
+        { key: 'channel', label: 'Channel', type: 'select', options: ['Facebook', 'Instagram', 'LinkedIn', 'Google Business', 'TikTok', 'Email newsletter', 'Blog'], def: 'Facebook' },
+        { key: 'title', label: 'Topic or caption', type: 'textarea', required: true },
+        { key: 'productId', label: 'Promotes', type: 'ref', ref: 'products' },
+        { key: 'status', label: 'Status', type: 'select', options: ['Idea', 'Drafted', 'Scheduled', 'Posted'], def: 'Idea' },
+        { key: 'link', label: 'Link to the post', type: 'url' },
+        { key: 'reach', label: 'Reach or views', type: 'number' },
+        { key: 'clicks', label: 'Clicks', type: 'number' }
+      ],
+      columns: [{ key: 'date' }, 'channel', { label: 'Post', text: (r) => String(r.title || '').slice(0, 80) + (String(r.title || '').length > 80 ? '…' : '') }, { key: 'reach', num: true }, { key: 'clicks', num: true },
+        { label: 'Status', html: (r) => sp(STATUS.post(r)), text: (r) => STATUS.post(r).text }]
+    },
+    reviews: {
+      label: 'Reviews', singular: 'review', sort: (a, b) => (b.date || '').localeCompare(a.date || ''),
+      fields: [
+        { key: 'date', label: 'Date', type: 'date', required: true, def: () => U.offset(0) },
+        { key: 'platform', label: 'Platform', type: 'select', options: ['Google', 'Facebook', 'Website', 'Other'], def: 'Google' },
+        { key: 'customer', label: 'Reviewer', type: 'text', required: true },
+        { key: 'rating', label: 'Stars', type: 'select', options: ['5', '4', '3', '2', '1'], def: '5' },
+        { key: 'text', label: 'What they said', type: 'textarea' },
+        { key: 'response', label: 'Your reply', type: 'textarea', help: 'Copy your reply here once it is posted, so the app knows it is answered.' },
+        { key: 'showOnSite', label: 'Show on the store', type: 'select', options: ['No', 'Yes'], def: 'No' }
+      ],
+      columns: [{ key: 'date' }, 'platform', 'customer', { label: 'Stars', html: (r) => '<span class="stars" aria-label="' + r.rating + ' out of 5">' + '★'.repeat(Number(r.rating) || 0) + '<span class="off">' + '★'.repeat(5 - (Number(r.rating) || 0)) + '</span></span>', text: (r) => Number(r.rating) },
+        { label: 'Review', text: (r) => String(r.text || '').slice(0, 90) + (String(r.text || '').length > 90 ? '…' : '') },
+        { label: 'Status', html: (r) => sp(STATUS.review(r)), text: (r) => STATUS.review(r).text }]
+    }
+  });
+
+  function nextNumber(list, key, prefix, start) {
+    const nums = (list || []).map((r) => parseInt(String(r[key] || '').replace(/\D/g, ''), 10)).filter(Number.isFinite);
+    return prefix + (nums.length ? Math.max(...nums) + 1 : start);
+  }
+
   // Display name used in search results and alerts.
-  SCHEMA.title = function (coll, r) { return r.name || r.title || r.item || r.number || r.supplier || r.description || ''; };
+  SCHEMA.title = function (coll, r) { return r.name || r.title || r.item || r.number || r.code || r.customer || r.supplier || r.description || ''; };
 
   const MODULES = [
     { id: 'dashboard', label: 'Dashboard', title: 'Dashboard' },
@@ -347,6 +509,12 @@
     { id: 'sales', label: 'Sales pipeline', title: 'Sales pipeline', group: 'Growth', colls: ['deals'] },
     { id: 'marketing', label: 'Marketing', title: 'Marketing', group: 'Growth', colls: ['campaigns'] },
     { id: 'products', label: 'Products and pricing', title: 'Products and pricing', group: 'Growth', colls: ['products'] },
+    { id: 'store', label: 'Online store', title: 'Online store', group: 'Online', colls: ['products', 'discounts'] },
+    { id: 'orders', label: 'Orders', title: 'Orders', group: 'Online', colls: ['orders'] },
+    { id: 'enquiries', label: 'Enquiries and bookings', title: 'Enquiries and bookings', group: 'Online', colls: ['enquiries'] },
+    { id: 'website', label: 'Website and SEO', title: 'Website and SEO', group: 'Online', colls: ['pages'] },
+    { id: 'social', label: 'Social and content', title: 'Social media and content', group: 'Online', colls: ['posts'] },
+    { id: 'reviews', label: 'Reviews', title: 'Reviews and reputation', group: 'Online', colls: ['reviews'] },
     { id: 'operations', label: 'Jobs and operations', title: 'Jobs and operations', group: 'Operations', colls: ['jobs'] },
     { id: 'inventory', label: 'Inventory', title: 'Inventory', group: 'Operations', colls: ['inventory'] },
     { id: 'projects', label: 'Projects', title: 'Projects', group: 'Operations', colls: ['projects'] },
@@ -362,6 +530,6 @@
   ];
 
   const G = typeof window !== 'undefined' ? window : globalThis;
-  G.SCHEMA = SCHEMA; G.MODULES = MODULES; G.STATUS = STATUS; G.refName = refName; G.pill = pill;
+  G.SCHEMA = SCHEMA; G.MODULES = MODULES; G.KINDS = KINDS; G.nextNumber = nextNumber; G.STATUS = STATUS; G.refName = refName; G.pill = pill;
   G.COLLECTIONS = Object.keys(SCHEMA).filter((k) => typeof SCHEMA[k] === 'object');
 })();

@@ -210,9 +210,101 @@
     return { live, onTrackPct: live.length ? onTrack / live.length * 100 : 100, avgProgress: live.length ? U.sum(live, (g) => g.progress) / live.length : 0, done: d.goals.length - live.length };
   };
 
+  /* ---------- Online ---------- */
+  const isValidOrder = (o) => o.status === 'Paid' || o.status === 'Fulfilled';
+  const BUYABLE = (p) => p.online === 'Yes' && p.type !== 'Booking or quote';
+  const hasLink = (p) => /^https:\/\//i.test(p.stripeLink || '');
+
+  M.online = (d) => {
+    const valid = d.orders.filter(isValidOrder);
+    const inDays = (o, from, to) => { const u = U.until(o.date); return u != null && u <= -from && u > -to; };
+    const last30 = valid.filter((o) => inDays(o, 0, 30)), prev30 = valid.filter((o) => inDays(o, 30, 60));
+    const rev30 = U.sum(last30, (o) => o.total), revPrev = U.sum(prev30, (o) => o.total);
+    const toFulfil = d.orders.filter((o) => o.status === 'Paid').sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    const awaiting = d.orders.filter((o) => o.status === 'New');
+    const live = d.products.filter((p) => p.online === 'Yes');
+    const top = {};
+    valid.filter((o) => inDays(o, 0, 90)).forEach((o) => { const k = o.productId || '-'; top[k] = top[k] || { id: k, qty: 0, rev: 0 }; top[k].qty += Number(o.qty) || 1; top[k].rev += Number(o.total) || 0; });
+    const weeks = [];
+    for (let w = 7; w >= 0; w--) {
+      const ws = valid.filter((o) => { const u = -U.until(o.date); return u >= w * 7 && u < (w + 1) * 7; });
+      weeks.push({ label: w === 0 ? 'This wk' : w + 'w ago', value: U.sum(ws, (o) => o.total), current: w === 0 });
+    }
+    return {
+      last30, rev30, revPrev, orders30: last30.length, aov: last30.length ? rev30 / last30.length : 0,
+      change: revPrev ? (rev30 - revPrev) / revPrev * 100 : null,
+      toFulfil, oldestDays: toFulfil.length ? -U.until(toFulfil[0].date) : 0, awaiting,
+      refunds90: d.orders.filter((o) => o.status === 'Refunded' && U.until(o.date) > -90),
+      live, missingLink: live.filter((p) => BUYABLE(p) && !hasLink(p)),
+      outOfStock: live.filter((p) => p.type === 'Physical product' && (Number(p.stockQty) || 0) <= 0),
+      lowStock: live.filter((p) => p.type === 'Physical product' && (Number(p.stockQty) || 0) > 0 && (Number(p.stockQty) || 0) <= 5),
+      noImage: live.filter((p) => !p.image),
+      top: Object.values(top).sort((a, b) => b.rev - a.rev).map((t) => Object.assign(t, { name: refName(d, 'products', t.id) || 'Other' })),
+      weeks
+    };
+  };
+
+  M.enquiries = (d) => {
+    const fresh = d.enquiries.filter((x) => x.status === 'New');
+    const closed = d.enquiries.filter((x) => ['Won', 'Booked', 'Lost'].includes(x.status));
+    const won = closed.filter((x) => x.status !== 'Lost');
+    return { fresh, oldest: fresh.length ? Math.max(...fresh.map((x) => -U.until(x.date))) : 0, open: d.enquiries.filter((x) => !['Won', 'Booked', 'Lost'].includes(x.status)), winRate: closed.length ? won.length / closed.length * 100 : 0, openValue: U.sum(d.enquiries.filter((x) => !['Won', 'Booked', 'Lost'].includes(x.status)), (x) => x.value) };
+  };
+
+  M.reviews = (d) => {
+    const r = d.reviews;
+    const avg = r.length ? U.sum(r, (x) => x.rating) / r.length : 0;
+    const recent = r.filter((x) => U.until(x.date) > -90);
+    const unanswered = r.filter((x) => !String(x.response || '').trim() && U.until(x.date) > -60);
+    const dist = [5, 4, 3, 2, 1].map((n) => ({ label: n + ' star' + (n > 1 ? 's' : ''), value: r.filter((x) => Number(x.rating) === n).length }));
+    return { count: r.length, avg, recentAvg: recent.length ? U.sum(recent, (x) => x.rating) / recent.length : 0, recent, unanswered, fivePct: r.length ? r.filter((x) => Number(x.rating) === 5).length / r.length * 100 : 0, dist, onSite: r.filter((x) => x.showOnSite === 'Yes') };
+  };
+
+  M.social = (d) => {
+    const posted = d.posts.filter((p) => p.status === 'Posted');
+    const p30 = posted.filter((p) => U.until(p.date) > -30 && U.until(p.date) <= 0);
+    const lastPosted = posted.map((p) => p.date).sort().pop();
+    return {
+      p30, reach30: U.sum(p30, (p) => p.reach), clicks30: U.sum(p30, (p) => p.clicks),
+      upcoming: d.posts.filter((p) => p.status !== 'Posted' && U.until(p.date) >= 0 && U.until(p.date) <= 14),
+      missed: d.posts.filter((p) => p.status === 'Scheduled' && U.until(p.date) < 0),
+      sinceLast: lastPosted ? -U.until(lastPosted) : null,
+      byChannel: Object.values(posted.reduce((acc, p) => { const c = acc[p.channel] || (acc[p.channel] = { label: p.channel, value: 0, posts: 0, clicks: 0 }); c.value += Number(p.reach) || 0; c.posts++; c.clicks += Number(p.clicks) || 0; return acc; }, {})).sort((a, b) => b.value - a.value)
+    };
+  };
+
+  /** Website checklist: things that help customers and search engines. */
+  M.seo = (d) => {
+    const s = d.site, C = [];
+    const add = (ok, text, route, fix) => C.push({ ok: !!ok, text, route, fix });
+    const md = String(s.metaDescription || '');
+    add(s.storeName && s.tagline, 'Store name and tagline are filled in', 'website/settings', 'Add them in Website settings');
+    add(md.length >= 70 && md.length <= 160, 'Search description is 70–160 characters (now ' + md.length + ')', 'website/settings', 'Edit the search description');
+    add(s.email && s.phone, 'Contact email and phone are shown', 'website/settings', 'Add contact details');
+    add(s.address || s.serviceArea, 'Address or service area is shown', 'website/settings', 'Add your area');
+    add(s.facebook || s.instagram || s.linkedin || s.google, 'At least one social or Google Business link', 'website/settings', 'Add social links');
+    add(/^https:\/\//i.test(s.siteUrl || ''), 'Store web address is set (used for sharing previews)', 'website/settings', 'Add the address once published');
+    const live = d.products.filter((p) => p.online === 'Yes');
+    add(live.length > 0, 'At least one product or service is for sale online', 'store/catalogue', 'Turn on "Sell on the online store"');
+    const noSummary = live.filter((p) => !String(p.summary || '').trim());
+    add(live.length && !noSummary.length, 'Every online item has a short description' + (noSummary.length ? ' (' + noSummary.length + ' missing)' : ''), 'store/catalogue', 'Add descriptions');
+    const noImg = live.filter((p) => !p.image);
+    add(live.length && !noImg.length, 'Every online item has a photo' + (noImg.length ? ' (' + noImg.length + ' missing)' : ''), 'store/catalogue', 'Upload photos');
+    const noLink = live.filter((p) => BUYABLE(p) && !hasLink(p));
+    add(!noLink.length, 'Every item for sale has a Stripe payment link' + (noLink.length ? ' (' + noLink.length + ' missing)' : ''), 'store/catalogue', 'Paste payment links');
+    const pages = d.pages.filter((p) => p.published === 'Yes');
+    const has = (re) => pages.some((p) => re.test(p.title + ' ' + p.slug));
+    add(has(/about/i), 'There is an About page', 'website/pages', 'Add an About page');
+    add(has(/privacy/i) && has(/terms/i), 'Privacy policy and terms are published', 'website/pages', 'Add privacy and terms pages');
+    add(has(/ship|deliver|return|refund/i) || !live.some((p) => p.type === 'Physical product'), 'Shipping and returns are explained', 'website/pages', 'Add a shipping page');
+    add(d.reviews.filter((r) => r.showOnSite === 'Yes').length >= 3, 'At least 3 reviews are shown on the store', 'reviews', 'Choose reviews to show');
+    const passed = C.filter((c) => c.ok).length;
+    return { checks: C, passed, score: C.length ? Math.round(passed / C.length * 100) : 0 };
+  };
+
   /* ---------- Business Health Score ---------- */
-  const AREA_LABELS = { cash: 'Cash and liquidity', profit: 'Profitability', growth: 'Growth', customers: 'Customers', operations: 'Operations', people: 'People', compliance: 'Compliance and risk', strategy: 'Strategy' };
-  const AREA_ROUTES = { cash: 'finance', profit: 'finance', growth: 'sales', customers: 'customers', operations: 'operations', people: 'people', compliance: 'compliance', strategy: 'strategy' };
+  const AREA_LABELS = { cash: 'Cash and liquidity', profit: 'Profitability', growth: 'Growth', customers: 'Customers', operations: 'Operations', people: 'People', compliance: 'Compliance and risk', strategy: 'Strategy', online: 'Online presence' };
+  const AREA_ROUTES = { cash: 'finance', profit: 'finance', growth: 'sales', customers: 'customers', operations: 'operations', people: 'people', compliance: 'compliance', strategy: 'strategy', online: 'website' };
 
   M.health = (d) => {
     const s = d.settings;
@@ -250,6 +342,18 @@
     // Strategy
     const gl = M.goals(d);
     out.strategy = gl.live.length ? { score: U.clamp(gl.onTrackPct * 0.75 + gl.avgProgress * 0.35), note: U.pct(gl.onTrackPct) + ' of goals on track; average progress ' + U.pct(gl.avgProgress) } : { score: 60, note: 'No active goals set' };
+
+    // Online presence
+    const on = M.online(d), rv = M.reviews(d), so = M.social(d), seo = M.seo(d), eq = M.enquiries(d);
+    if (!on.live.length && !rv.count && !d.posts.length) out.online = { score: 60, note: 'Online selling and presence not set up yet' };
+    else {
+      const ratingScore = rv.count ? U.clamp((rv.avg - 3) / 2 * 100) : 60;
+      const activity = U.clamp(so.p30.length * 25);
+      const late = on.toFulfil.filter((o) => -U.until(o.date) > 2).length + eq.fresh.filter((x) => -U.until(x.date) > 1).length;
+      const responsive = U.clamp(100 - rv.unanswered.length * 12 - late * 15);
+      out.online = { score: U.clamp(seo.score * 0.3 + ratingScore * 0.3 + activity * 0.15 + responsive * 0.25),
+        note: 'Website checklist ' + seo.score + '%; rating ' + (rv.count ? rv.avg.toFixed(1) + '★' : 'none yet') + '; ' + rv.unanswered.length + ' reviews to answer; ' + so.p30.length + ' posts in 30 days' };
+    }
 
     const weights = s.weights || {};
     let tw = 0, total = 0;
@@ -302,6 +406,20 @@
     const tk = M.tasks(d);
     if (tk.overdue.length) add('tasks-over-' + tk.overdue.length, 'info', 'tasks', tk.overdue.length + ' task' + (tk.overdue.length > 1 ? 's are' : ' is') + ' overdue', tk.overdue.slice(0, 3).map((t) => t.title).join('; ') + (tk.overdue.length > 3 ? '…' : ''));
 
+    // Online
+    const on = M.online(d);
+    if (on.toFulfil.length) add('orders-fulfil-' + on.toFulfil.map((o) => o.id).join('.'), on.oldestDays > 2 ? 'crit' : 'warn', 'orders', on.toFulfil.length + ' online order' + (on.toFulfil.length > 1 ? 's' : '') + ' to fulfil', 'Oldest is ' + on.oldestDays + ' day' + (on.oldestDays === 1 ? '' : 's') + ' old: ' + on.toFulfil.slice(0, 3).map((o) => o.number + ' ' + o.customerName).join(', ') + (on.toFulfil.length > 3 ? '…' : '') + '.', 'Fulfil ' + on.toFulfil.length + ' online orders');
+    on.awaiting.filter((o) => -U.until(o.date) >= 2).forEach((o) => add('order-wait-' + o.id, 'info', 'orders', o.number + ' is still waiting for payment', o.customerName + ', ' + U.money(o.total) + ', created ' + U.fmtDate(o.date) + '.', 'Follow up payment for ' + o.number));
+    M.enquiries(d).fresh.forEach((x) => { const age = -U.until(x.date); add('enq-' + x.id, age > 1 ? 'crit' : 'warn', 'enquiries', 'New ' + String(x.type || 'enquiry').toLowerCase() + ' request from ' + x.name, (refName(d, 'products', x.productId) ? refName(d, 'products', x.productId) + '. ' : '') + (age ? 'Waiting ' + age + ' day' + (age > 1 ? 's' : '') + '.' : 'Received today.'), 'Reply to ' + x.name + ' about their ' + String(x.type || 'enquiry').toLowerCase()); });
+    M.reviews(d).unanswered.forEach((r) => add('review-' + r.id, Number(r.rating) <= 3 ? 'crit' : 'info', 'reviews', r.rating + '-star ' + r.platform + ' review from ' + r.customer + ' needs a reply', '"' + String(r.text || '').slice(0, 90) + '"', 'Reply to ' + r.customer + "'s review"));
+    on.outOfStock.forEach((p) => add('online-oos-' + p.id + '-' + p.stockQty, 'warn', 'store/catalogue', p.name + ' is out of stock on your store', 'Customers cannot buy it until you add stock.', 'Restock ' + p.name));
+    on.lowStock.forEach((p) => add('online-low-' + p.id + '-' + p.stockQty, 'info', 'store/catalogue', p.name + ' has only ' + p.stockQty + ' left online', 'Reorder or lower the amount advertised.', 'Restock ' + p.name));
+    if (on.missingLink.length) add('online-links-' + on.missingLink.length, 'info', 'store/catalogue', on.missingLink.length + ' item' + (on.missingLink.length > 1 ? 's' : '') + ' for sale without a Stripe payment link', 'The store shows "Ask about this" instead of "Buy now" for: ' + on.missingLink.map((p) => p.name).join(', ') + '.', 'Create Stripe Payment Links');
+    d.discounts.filter((z) => z.showOnSite === 'Yes' && U.until(z.endDate) >= 0 && U.until(z.endDate) <= 7).forEach((z) => add('disc-end-' + z.id + '-' + z.endDate, 'info', 'store/discounts', 'Discount ' + z.code + ' ends in ' + U.until(z.endDate) + ' days', 'It is advertised on your store. Extend it or let it lapse.'));
+    const so = M.social(d);
+    so.missed.forEach((p) => add('post-missed-' + p.id, 'warn', 'social', 'Scheduled post not marked as posted: ' + String(p.title).slice(0, 50), p.channel + ', planned for ' + U.fmtDate(p.date) + '.', 'Post: ' + String(p.title).slice(0, 60)));
+    if (so.sinceLast != null && so.sinceLast > 14) add('social-quiet-' + so.sinceLast, 'info', 'social', 'No social posts for ' + so.sinceLast + ' days', 'Regular posts keep you visible. Plan one for this week.', 'Plan a social post');
+
     const rank = { crit: 0, warn: 1, info: 2 };
     return A.filter((a) => d.meta.alerts[a.key] !== 'dismissed').map((a) => Object.assign(a, { tasked: d.meta.alerts[a.key] === 'tasked' })).sort((a, b) => rank[a.level] - rank[b.level]);
   };
@@ -316,6 +434,9 @@
     d.staff.filter((s) => s.status !== 'Left').forEach((s) => { add(s.reviewDue, 'Performance review: ' + s.name, 'People', 'people'); add(s.certExpiry, (s.certification || 'Certificate') + ' expires: ' + s.name, 'People', 'people'); });
     d.projects.filter((p) => p.status !== 'Done').forEach((p) => add(p.dueDate, 'Project due: ' + p.name, 'Projects', 'projects'));
     d.goals.filter((g) => g.status !== 'Done').forEach((g) => add(g.dueDate, 'Goal due: ' + g.title, 'Strategy', 'strategy'));
+    d.posts.filter((p) => p.status !== 'Posted').forEach((p) => add(p.date, p.channel + ' post: ' + String(p.title).slice(0, 60), 'Social', 'social'));
+    d.discounts.filter((z) => z.showOnSite === 'Yes').forEach((z) => add(z.endDate, 'Discount ' + z.code + ' ends', 'Online store', 'store/discounts'));
+    d.enquiries.filter((x) => ['New', 'Contacted', 'Quoted', 'Booked'].includes(x.status)).forEach((x) => add(x.preferredDate, (x.status === 'Booked' ? 'Booked: ' : 'Requested date: ') + x.name, 'Enquiries', 'enquiries'));
     return L.sort((a, b) => a.date.localeCompare(b.date));
   };
 

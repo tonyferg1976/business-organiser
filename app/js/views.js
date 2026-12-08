@@ -6,7 +6,8 @@
   const UI = {
     table: {},
     whatIf: { extra: 0, collect: false },
-    chat: []
+    chat: [],
+    importPreview: null
   };
 
   /* ---------- Building blocks ---------- */
@@ -26,6 +27,12 @@
     staff: [['open', 'Current', (r) => r.status !== 'Left'], ['Left', 'Former', (r) => r.status === 'Left'], ['all', 'All', () => true]],
     inventory: [['all', 'All', () => true], ['low', 'To reorder', (r) => (Number(r.qty) || 0) <= (Number(r.reorderPoint) || 0)]],
     projects: [['open', 'Active', (r) => r.status !== 'Done'], ['Done', 'Done', (r) => r.status === 'Done'], ['all', 'All', () => true]],
+    orders: [['all', 'All', () => true], ['fulfil', 'To fulfil', (r) => r.status === 'Paid'], ['New', 'Awaiting payment', (r) => r.status === 'New'], ['Fulfilled', 'Fulfilled', (r) => r.status === 'Fulfilled'], ['Refunded', 'Refunded', (r) => r.status === 'Refunded' || r.status === 'Cancelled']],
+    enquiries: [['open', 'Open', (r) => !['Won', 'Booked', 'Lost'].includes(r.status)], ['New', 'New', (r) => r.status === 'New'], ['closed', 'Closed', (r) => ['Won', 'Booked', 'Lost'].includes(r.status)], ['all', 'All', () => true]],
+    products: [['all', 'All', () => true], ['online', 'On the store', (r) => r.online === 'Yes'], ['offline', 'Not online', (r) => r.online !== 'Yes'], ['fix', 'Needs attention', (r) => r.online === 'Yes' && STATUS.product(r).cls !== 'good']],
+    posts: [['upcoming', 'Planned', (r) => r.status !== 'Posted'], ['Posted', 'Posted', (r) => r.status === 'Posted'], ['all', 'All', () => true]],
+    reviews: [['all', 'All', () => true], ['reply', 'Needs reply', (r) => !String(r.response || '').trim()], ['site', 'On the store', (r) => r.showOnSite === 'Yes']],
+    discounts: [['all', 'All', () => true]],
     goals: [['open', 'Active', (r) => r.status !== 'Done'], ['Done', 'Done', (r) => r.status === 'Done'], ['all', 'All', () => true]]
   };
 
@@ -91,7 +98,7 @@
       html += '<tr>' + cols.map((c) => c.check
         ? '<td class="check-col"><input type="checkbox" aria-label="Mark done: ' + e(SCHEMA.title(coll, r)) + '" data-act="toggle-done" data-coll="' + coll + '" data-id="' + r.id + '"' + (r.status === 'Done' ? ' checked' : '') + '></td>'
         : '<td' + (c.num ? ' class="num"' : '') + '>' + cellHtml(c, r, d) + '</td>').join('') +
-        '<td class="row-act"><button type="button" class="link-btn" data-act="edit" data-coll="' + coll + '" data-id="' + r.id + '">Edit</button></td></tr>';
+        '<td class="row-act">' + (S.rowActions || []).filter((a) => a.show(r)).map((a) => '<button type="button" class="link-btn" data-act="' + a.act + '" data-coll="' + coll + '" data-id="' + r.id + '">' + e(a.label) + '</button>').join('') + '<button type="button" class="link-btn" data-act="edit" data-coll="' + coll + '" data-id="' + r.id + '">Edit</button></td></tr>';
     });
     html += '</tbody></table></div>';
     if (rows.length > limit) html += '<p class="sub small">Showing ' + limit + ' of ' + rows.length + '. <button type="button" class="link-btn" data-act="showall" data-coll="' + coll + '">Show all</button></p>';
@@ -108,7 +115,8 @@
     const target = Number(d.settings.monthlyRevenueTarget) || 0;
     const alerts = M.alerts(d), up = M.upcoming(d, 60), tk = M.tasks(d);
     const weakest = h.areas.slice().sort((a, b) => a.score - b.score).slice(0, 2).map((a) => a.label.toLowerCase());
-    const verdict = h.score >= 75 ? 'Healthy' : h.score >= 60 ? 'Fair' : 'Needs attention';
+    const thin = !d.invoices.length && !d.transactions.length && !d.orders.length;
+    const verdict = thin ? 'Add your data to get a real score' : h.score >= 75 ? 'Healthy' : h.score >= 60 ? 'Fair' : 'Needs attention';
 
     const areas = h.areas.map((a) => '<a class="area-row" href="#/' + a.route + '"><span>' + e(a.label) + '</span><div class="track"><div style="width:' + a.score + '%;background:' + (a.score >= 75 ? '#0F766E' : a.score >= 60 ? '#D97706' : '#B91C1C') + '"></div></div><b>' + a.score + '</b><small>' + e(a.note) + '</small></a>').join('');
 
@@ -130,7 +138,8 @@
         tile('Revenue this month', mc(cur.revenue), target ? U.pct(cur.revenue / target * 100) + ' of ' + mc(target) + ' target · ' + U.pct(M.monthPace() * 100) + ' of month gone' : ''),
         tile('Gross margin, 90 days', U.pct(q.gm, 1), 'Target ' + d.settings.grossMarginTarget + '% · net ' + U.pct(q.nm, 1)),
         tile('Owed to you', mc(ar.total), '<span class="' + (ar.overdue ? 't-warn' : '') + '">' + mc(ar.overdue) + ' overdue</span> · ' + ar.debtorDays + ' debtor days'),
-        tile('Sales pipeline', mc(pipe.total), pipe.open.length + ' open deals · ' + U.pct(pipe.winRate) + ' win rate')
+        tile('Sales pipeline', mc(pipe.total), pipe.open.length + ' open deals · ' + U.pct(pipe.winRate) + ' win rate'),
+        (() => { const on = M.online(d); return tile('Online sales, 30 days', mc(on.rev30), on.orders30 + ' orders' + (on.toFulfil.length ? ' · <a href="#/orders">' + on.toFulfil.length + ' to fulfil</a>' : '')); })()
       ]) +
       '<div class="grid g340">' +
         card('Needs attention', alertList, '<span class="pill ' + (alerts.some((a) => a.level === 'crit') ? 'crit' : alerts.length ? 'warn' : 'good') + '">' + alerts.length + ' alert' + (alerts.length === 1 ? '' : 's') + '</span>') +
@@ -393,7 +402,8 @@
         f('expectedWeeklySupplierCosts', 'Expected weekly supplier costs ($)', 'number', 'Used from week 5.', ' min="0" step="100"') +
       '</div><h2 class="mt">Health score weights</h2><p class="sub">How much each area counts towards the overall score. They do not need to add up to 100.</p><div class="form-grid">' + weights + '</div>' +
       '<div class="form-actions"><button type="submit" class="btn primary">Save settings</button></div></form>' +
-      '<section class="card"><h2>Your data</h2><p class="sub">Everything is saved in this browser on this device' + (STORE.isMemoryOnly() ? ' — <b class="t-crit">but this browser is blocking storage, so changes will be lost when you close the page. Export a backup.</b>' : '. Clearing your browser data deletes it, so export a backup now and then.') + '</p>' +
+      accountCard(d) +
+      '<section class="card"><h2>Your data</h2><p class="sub">Everything is saved, encrypted, in this browser on this device (' + Math.round(STORE.sizeBytes() / 1024) + ' KB used of about 5,000 KB). Clearing your browser data deletes it, so export a backup now and then. Backups are not encrypted: keep them somewhere safe.</p>' +
         '<div class="btn-row"><button type="button" class="btn primary" data-act="export">Export backup (.json)</button>' +
         '<label class="btn ghost file-btn">Import backup<input type="file" accept="application/json,.json" data-act="import"></label>' +
         '<button type="button" class="btn ghost" data-act="export-csv">Export all tables (.csv)</button></div>' +
@@ -408,7 +418,162 @@
     return card('Results for "' + q + '"', hits.length ? '<ul class="plain results">' + hits.map((h) => '<li><button type="button" class="link-btn" data-act="edit" data-coll="' + h.coll + '" data-id="' + h.r.id + '">' + e(h.title || '(untitled)') + '</button> <span class="sub small">' + e(SCHEMA[h.coll].singular) + ' · <a href="#/' + route[h.coll] + '">' + e(SCHEMA[h.coll].label) + '</a></span></li>').join('') + '</ul>' : empty('Nothing found.'));
   }
 
+  function accountCard(d) {
+    const u = (G.VAULT && VAULT.user()) || {};
+    return '<section class="card"><h2>Account and security</h2><p class="sub">Signed in as <b>' + e(u.name || '') + '</b> (' + e(u.email || '') + '). Your password encrypts the data on this device and is never stored or sent anywhere.</p>' +
+      '<form data-act="password-form" class="form-grid" autocomplete="off"><input type="text" name="username" value="' + e(u.email || '') + '" autocomplete="username" hidden>' +
+      '<label class="field"><span>Current password</span><input name="current" type="password" autocomplete="current-password" required></label>' +
+      '<label class="field"><span>New password (10+ characters)</span><input name="next" type="password" autocomplete="new-password" minlength="10" required></label>' +
+      '<label class="field"><span>Confirm new password</span><input name="confirm" type="password" autocomplete="new-password" required></label>' +
+      '<div class="field"><span>&nbsp;</span><button type="submit" class="btn ghost">Change password</button></div></form>' +
+      '<form data-act="autolock-form" class="form-grid"><label class="field"><span>Sign out automatically after (minutes without activity)</span><select name="autoLockMinutes">' + [5, 15, 30, 60, 120, 0].map((n) => '<option value="' + n + '"' + (Number(d.settings.autoLockMinutes) === n ? ' selected' : '') + '>' + (n ? n + ' minutes' : 'Never') + '</option>').join('') + '</select></label>' +
+      '<div class="field"><span>&nbsp;</span><button type="submit" class="btn ghost">Save</button></div></form></section>';
+  }
+  const G = typeof window !== 'undefined' ? window : globalThis;
+
+  /* ---------- Online store ---------- */
+  function store(d, sub) {
+    const on = M.online(d), seo = M.seo(d);
+    const tabList = [['', 'Overview'], ['catalogue', 'Catalogue'], ['discounts', 'Discount codes'], ['storefront', 'Storefront and publishing']];
+    let body;
+    if (sub === 'catalogue') body = card('', table('products', d)) + '<p class="sub small">Turn on "Sell on the online store" for an item to give it a photo, description and Stripe payment link. The same list appears under Products and pricing.</p>';
+    else if (sub === 'discounts') body = card('', table('discounts', d)) + '<p class="sub small">Codes are applied at Stripe checkout. In Stripe create a coupon and a promotion code with the same code, and turn on "Allow promotion codes" for your Payment Links.</p>';
+    else if (sub === 'storefront') body = storefrontPanel(d);
+    else {
+      const ch = on.change == null ? 'No sales in the 30 days before' : (on.change >= 0 ? '▲ ' : '▼ ') + U.pct(Math.abs(on.change)) + ' on previous 30 days';
+      const fix = on.missingLink.length + on.outOfStock.length + on.noImage.length;
+      body = '<div class="stack">' + tiles([
+        tile('Online sales, 30 days', mc(on.rev30), ch, on.change != null && on.change < 0 ? 't-warn' : ''),
+        tile('Orders, 30 days', U.num(on.orders30), 'Average order ' + m(on.aov)),
+        tile('To fulfil', U.num(on.toFulfil.length), on.toFulfil.length ? 'Oldest ' + on.oldestDays + ' days' : 'All done', on.oldestDays > 2 ? 't-crit' : on.toFulfil.length ? 't-warn' : ''),
+        tile('Items on the store', U.num(on.live.length), fix ? fix + ' issues to fix' : 'Ready to sell', fix ? 't-warn' : ''),
+        tile('Website checklist', seo.score + '%', seo.passed + ' of ' + seo.checks.length + ' done', seo.score < 70 ? 't-warn' : '')
+      ]) +
+      '<div class="grid g340">' + card('Online sales by week', CH.bars(on.weeks, { label: 'Online sales by week' })) +
+        card('Best sellers, last 90 days', on.top.length ? CH.hbars(on.top.slice(0, 6).map((t) => ({ label: t.name, value: t.rev, display: mc(t.rev) + ' · ' + t.qty }))) : empty('No online sales yet.')) + '</div>' +
+      card('Before customers can buy', (on.missingLink.length || on.outOfStock.length || on.noImage.length) ? '<ul class="plain">' +
+        (on.missingLink.length ? '<li><b>No Stripe payment link</b> (store shows "Ask about this"): ' + on.missingLink.map((p) => '<button type="button" class="link-btn" data-act="edit" data-coll="products" data-id="' + p.id + '">' + e(p.name) + '</button>').join(', ') + '</li>' : '') +
+        (on.outOfStock.length ? '<li><b>Out of stock</b>: ' + on.outOfStock.map((p) => '<button type="button" class="link-btn" data-act="edit" data-coll="products" data-id="' + p.id + '">' + e(p.name) + '</button>').join(', ') + '</li>' : '') +
+        (on.noImage.length ? '<li><b>No photo</b> (a coloured placeholder is shown): ' + on.noImage.map((p) => '<button type="button" class="link-btn" data-act="edit" data-coll="products" data-id="' + p.id + '">' + e(p.name) + '</button>').join(', ') + '</li>' : '') + '</ul>' : empty('Every item is ready to sell.'), link('store/storefront', 'Preview the store')) +
+      '</div>';
+    }
+    return tabs('store', sub || '', tabList) + body;
+  }
+
+  function storefrontPanel(d) {
+    const html = STOREFRONT.build(d, { preview: true });
+    const kb = Math.round(html.length / 1024);
+    return '<div class="stack">' +
+      card('Preview', '<p class="sub">This is the page customers will see, built from your website settings, published pages, items marked for sale online and reviews chosen for the store. Nothing else from the app is included.</p>' +
+        '<div class="btn-row" style="margin:12px 0"><button type="button" class="btn primary" data-act="sf-download">Download store page (index.html)</button><button type="button" class="btn ghost" data-act="sf-copy">Copy the page code</button><button type="button" class="btn ghost" data-act="sf-open">Open in a new tab</button><span class="sub small" style="margin:0">' + kb + ' KB</span></div>' +
+        '<div class="sf-frame"><iframe title="Store preview" sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox allow-forms allow-modals" srcdoc="' + e(html) + '"></iframe></div>') +
+      card('Publish it on GitHub Pages (free)', '<ol class="steps">' +
+        '<li>Click <b>Download store page</b> above. You get a file called <code>index.html</code>.</li>' +
+        '<li>In your GitHub repository, open the <code>store</code> folder (or choose <b>Add file → Upload files</b> and type <code>store/</code> before the name to create it), upload the file and click <b>Commit changes</b>.</li>' +
+        '<li>Make sure GitHub Pages is on (<b>Settings → Pages</b>, deploy from <code>main</code>). The store appears at <code>https://YOUR-NAME.github.io/REPOSITORY/store/</code> within a minute or two.</li>' +
+        '<li>Paste that address into <a href="#/website/settings">Website settings → Store web address</a> so links shared on social media show a proper preview.</li>' +
+        '<li>Whenever you change products, prices or pages, download and upload the page again.</li></ol>' +
+        '<p class="sub">Using your own domain (like <code>www.yourbusiness.com.au</code>) is set up in GitHub Pages settings. Any other web host that accepts a single HTML file works too.</p>') +
+      card('Taking payments with Stripe', '<ol class="steps">' +
+        '<li>Create a free Stripe account at <a href="https://stripe.com/au" target="_blank" rel="noopener">stripe.com/au</a> and finish the business details so you can receive payouts.</li>' +
+        '<li>For each item you sell, open <b>Payment Links → New</b>, add the product and price, and turn on <b>collect shipping address</b> for physical products and <b>allow promotion codes</b> if you use discount codes.</li>' +
+        '<li>For digital products, set the confirmation page to your download link, or choose to show a message.</li>' +
+        '<li>Copy each link (it starts with <code>https://buy.stripe.com/</code>) into the item\'s <b>Stripe Payment Link</b> field in the Catalogue.</li>' +
+        '<li>Stripe emails you and the customer a receipt for every sale. Bring sales into the app from <a href="#/orders">Orders → Import from Stripe</a>.</li></ol>') +
+      card('Receiving enquiries and bookings', '<p class="sub">Booking and quote requests from the store open the customer\'s email app addressed to <b>' + e(d.site.email || 'your email (not set)') + '</b>. To receive them without the customer\'s email app, create a free form at a form service such as Formspree and paste its address into <a href="#/website/settings">Website settings → Form address</a>. Add each request to <a href="#/enquiries">Enquiries and bookings</a> to track it.</p>') +
+      '</div>';
+  }
+
+  function orders(d) {
+    const on = M.online(d);
+    const ip = UI.importPreview;
+    const importer = '<details class="importer"' + (ip ? ' open' : '') + '><summary>Import payments from Stripe (.csv)</summary><p class="sub">In Stripe, open <b>Payments</b>, click <b>Export</b>, choose the date range and download the CSV. Then choose the file here. Payments already imported are skipped.</p>' +
+      '<label class="btn ghost file-btn">Choose Stripe CSV file<input type="file" accept=".csv,text/csv" data-act="stripe-csv"></label>' +
+      (ip ? '<div class="import-preview"><p><b>' + ip.rows.length + '</b> new payments ready to import' + (ip.dupes ? ', ' + ip.dupes + ' already imported' : '') + (ip.skipped ? ', ' + ip.skipped + ' skipped (failed or not payments)' : '') + '.</p>' +
+        (ip.rows.length ? '<div class="scroll"><table><thead><tr><th>Date</th><th>Customer</th><th>Item</th><th class="num">Amount</th><th>Status</th></tr></thead><tbody>' + ip.rows.slice(0, 8).map((r) => '<tr><td>' + U.fmtDate(r.date) + '</td><td>' + e(r.customerName) + '</td><td>' + e(refName(d, 'products', r.productId) || r.notes || '—') + '</td><td class="num">' + m(r.total) + '</td><td>' + e(r.status) + '</td></tr>').join('') + '</tbody></table></div>' + (ip.rows.length > 8 ? '<p class="sub small">…and ' + (ip.rows.length - 8) + ' more.</p>' : '') : '') +
+        '<div class="btn-row">' + (ip.rows.length ? '<button type="button" class="btn primary" data-act="stripe-import">Import ' + ip.rows.length + ' orders</button>' : '') + '<button type="button" class="btn ghost" data-act="stripe-cancel">Cancel</button></div></div>' : '') + '</details>';
+    return '<div class="stack">' + tiles([
+      tile('To fulfil', U.num(on.toFulfil.length), on.toFulfil.length ? 'Oldest ' + on.oldestDays + ' days' : 'All done', on.oldestDays > 2 ? 't-crit' : on.toFulfil.length ? 't-warn' : ''),
+      tile('Awaiting payment', U.num(on.awaiting.length), ''),
+      tile('Online sales, 30 days', mc(on.rev30), on.orders30 + ' orders · average ' + m(on.aov)),
+      tile('Refunds, 90 days', U.num(on.refunds90.length), mc(U.sum(on.refunds90, (o) => o.total)))
+    ]) + card('Orders', importer + table('orders', d)) + '<p class="sub small">Paid orders add a bank transaction and take physical items out of the stock shown on the store. Refunding or cancelling reverses both.</p></div>';
+  }
+
+  function enquiries(d) {
+    const q = M.enquiries(d);
+    return '<div class="stack">' + tiles([
+      tile('New, not answered', U.num(q.fresh.length), q.fresh.length ? 'Oldest ' + q.oldest + ' days' : 'All answered', q.oldest > 1 ? 't-crit' : q.fresh.length ? 't-warn' : ''),
+      tile('Open enquiries', U.num(q.open.length), mc(q.openValue) + ' estimated'),
+      tile('Win rate', U.pct(q.winRate), 'Booked or won, of closed')
+    ]) + card('Enquiries and bookings', table('enquiries', d)) + '<p class="sub small">"Add to pipeline" creates a deal in Sales pipeline so bigger quotes are tracked to a close.</p></div>';
+  }
+
+  function website(d, sub) {
+    const seo = M.seo(d);
+    const tabList = [['', 'Overview'], ['settings', 'Website settings'], ['pages', 'Pages']];
+    let body;
+    if (sub === 'pages') body = card('', table('pages', d));
+    else if (sub === 'settings') body = siteForm(d);
+    else {
+      const so = M.social(d), rv = M.reviews(d);
+      body = '<div class="stack">' + tiles([
+        tile('Website checklist', seo.score + '%', seo.passed + ' of ' + seo.checks.length + ' done', seo.score < 70 ? 't-warn' : ''),
+        tile('Published pages', U.num(d.pages.filter((p) => p.published === 'Yes').length), ''),
+        tile('Average rating', rv.count ? rv.avg.toFixed(1) + ' ★' : '—', rv.count + ' reviews'),
+        tile('Social reach, 30 days', U.num(so.reach30), so.p30.length + ' posts')
+      ]) +
+      card('Website checklist', '<ul class="checklist">' + seo.checks.map((c) => '<li class="' + (c.ok ? 'ok' : 'todo') + '"><span class="tick" aria-hidden="true">' + (c.ok ? '✓' : '!') + '</span><span>' + e(c.text) + '</span>' + (c.ok ? '<span class="sr-only">done</span>' : '<a href="#/' + c.route + '">' + e(c.fix) + '</a>') + '</li>').join('') + '</ul>', link('store/storefront', 'Preview the store')) + '</div>';
+    }
+    return tabs('website', sub || '', tabList) + body;
+  }
+
+  function siteForm(d) {
+    const s = d.site;
+    const f = (key, label, type, help, extra) => '<label class="field' + (type === 'textarea' ? ' wide' : '') + '"><span>' + e(label) + '</span>' + (type === 'textarea' ? '<textarea name="' + key + '" rows="3">' + e(s[key]) + '</textarea>' : '<input name="' + key + '" type="' + (type || 'text') + '" value="' + e(s[key]) + '"' + (extra || '') + '>') + (help ? '<small>' + e(help) + '</small>' : '') + '</label>';
+    return '<form class="card" data-act="site-form"><h2>Brand and home page</h2><div class="form-grid">' +
+      f('storeName', 'Store name') + f('tagline', 'Tagline') + f('heroTitle', 'Home page headline') + f('heroText', 'Home page intro', 'textarea') +
+      '<label class="field"><span>Brand colour</span><input name="brandColor" type="color" value="' + e(s.brandColor) + '"></label><label class="field"><span>Highlight colour</span><input name="accentColor" type="color" value="' + e(s.accentColor) + '"></label>' +
+      f('announcement', 'Announcement bar', 'text', 'Shown across the top of the store. Leave blank to hide.') + f('shippingNote', 'Shipping note on product pages') +
+      '</div><h2 class="mt">Contact details</h2><div class="form-grid">' +
+      f('email', 'Email', 'email') + f('phone', 'Phone') + f('address', 'Address') + f('hours', 'Opening hours') + f('serviceArea', 'Service area') + f('abn', 'ABN') + f('licence', 'Licence or accreditation') +
+      '</div><h2 class="mt">Social and Google</h2><div class="form-grid">' +
+      f('facebook', 'Facebook page link', 'url') + f('instagram', 'Instagram link', 'url') + f('linkedin', 'LinkedIn link', 'url') + f('google', 'Google Business profile or reviews link', 'url') +
+      '</div><h2 class="mt">Search engines and publishing</h2><div class="form-grid">' +
+      f('metaDescription', 'Search description', 'textarea', 'What Google shows under your name. Aim for 70–160 characters (now ' + String(s.metaDescription || '').length + ').') +
+      f('siteUrl', 'Store web address', 'url', 'Once published, e.g. https://yourname.github.io/business-organiser/store/') +
+      f('enquiryEndpoint', 'Form address (optional)', 'url', 'From a form service such as Formspree. Without it, enquiries open the customer\'s email app.') +
+      '</div><div class="form-actions"><button type="submit" class="btn primary">Save website settings</button> <a class="btn ghost" href="#/store/storefront">Preview the store</a></div></form>';
+  }
+
+  function social(d) {
+    const so = M.social(d);
+    const next = d.posts.filter((p) => p.status !== 'Posted' && U.until(p.date) >= -1).sort((a, b) => a.date.localeCompare(b.date)).slice(0, 8);
+    return '<div class="stack">' + tiles([
+      tile('Posts, 30 days', U.num(so.p30.length), so.sinceLast != null ? 'Last post ' + (so.sinceLast === 0 ? 'today' : so.sinceLast + ' days ago') : 'No posts yet'),
+      tile('Reach, 30 days', U.num(so.reach30), U.num(so.clicks30) + ' clicks'),
+      tile('Planned, next 14 days', U.num(so.upcoming.length), so.missed.length ? '<span class="t-crit">' + so.missed.length + ' missed</span>' : ''),
+      tile('Click rate', so.reach30 ? U.pct(so.clicks30 / so.reach30 * 100, 1) : '—', 'Clicks ÷ reach')
+    ]) + '<div class="grid g340">' +
+      card('Coming up', next.length ? '<ul class="plain timeline">' + next.map((p) => '<li><b>' + U.fmtDate(p.date) + '</b> · ' + e(p.channel) + ' · ' + pill(STATUS.post(p).cls, STATUS.post(p).text) + '<br>' + e(p.title) + ' <button type="button" class="link-btn" data-act="edit" data-coll="posts" data-id="' + p.id + '">Edit</button>' + (p.status !== 'Posted' ? ' <button type="button" class="link-btn" data-act="post-done" data-id="' + p.id + '">Mark posted</button>' : '') + '</li>').join('') + '</ul>' : empty('Nothing planned. Add a post idea.')) +
+      card('Reach by channel (all posted)', so.byChannel.length ? CH.hbars(so.byChannel.map((c) => ({ label: c.label, value: c.value, display: U.num(c.value) + ' · ' + c.posts + ' posts' }))) : empty('No posts recorded yet.')) +
+      '</div>' + card('All posts', table('posts', d)) + '</div>';
+  }
+
+  function reviewsPage(d) {
+    const r = M.reviews(d);
+    return '<div class="stack">' + tiles([
+      tile('Average rating', r.count ? r.avg.toFixed(1) + ' ★' : '—', r.count + ' reviews · last 90 days ' + (r.recent.length ? r.recentAvg.toFixed(1) : '—')),
+      tile('Five-star share', U.pct(r.fivePct), ''),
+      tile('Need a reply', U.num(r.unanswered.length), 'From the last 60 days', r.unanswered.some((x) => Number(x.rating) <= 3) ? 't-crit' : r.unanswered.length ? 't-warn' : ''),
+      tile('Shown on the store', U.num(r.onSite.length), 'Choose 3 or more')
+    ]) + '<div class="grid g340">' + card('Ratings', CH.hbars(r.dist.map((x, i) => ({ label: x.label, value: x.value, warn: i >= 2 })))) +
+      card('Replying well', '<ul class="plain"><li>Reply to every review within 2 days, good or bad.</li><li>Thank them by name and mention the job.</li><li>For a poor review, apologise, explain what you have changed and offer to talk offline.</li><li>Paste your reply into the review here so the app knows it is done.</li></ul>') + '</div>' +
+      card('All reviews', table('reviews', d)) + '</div>';
+  }
+
   (typeof window !== 'undefined' ? window : globalThis).VIEWS = {
+    store, orders, enquiries, website, social, reviews: reviewsPage,
     dashboard, finance, customers, sales, marketing, products, operations, inventory, projects, tasks, assets, people, compliance, risks, strategy, documents, assistant, settings, search, alerts: alertsPage
   };
   (typeof window !== 'undefined' ? window : globalThis).UI = UI;

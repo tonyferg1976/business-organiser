@@ -1,52 +1,47 @@
-/* Data storage in the browser (localStorage), with save hooks that keep records in step. Global: STORE */
+/* The data held in memory while signed in, plus the rules that keep records in step.
+   Saving goes through VAULT (encrypted) when signed in. Global: STORE */
 (function () {
-  const KEY = 'business-command-centre:v1';
+  const G = typeof window !== 'undefined' ? window : globalThis;
   let data = null;
-  let memoryOnly = false;
   const listeners = [];
+  let onSaveError = null;
 
-  function storage() {
-    try { return typeof localStorage !== 'undefined' ? localStorage : null; } catch (e) { return null; }
-  }
-
+  /** Fill gaps in older saved data so every screen has what it needs. */
   function normalise(d) {
+    d = d || {};
+    const def = SEED.defaults();
     COLLECTIONS.forEach((k) => { if (!Array.isArray(d[k])) d[k] = []; });
     d.meta = d.meta || {}; d.meta.alerts = d.meta.alerts || {};
-    const defaults = SEED.build().settings;
     const own = d.settings || {};
-    d.settings = Object.assign({}, defaults, own);
-    d.settings.weights = Object.assign({}, defaults.weights, own.weights || {});
+    d.settings = Object.assign({}, def.settings, own);
+    d.settings.weights = Object.assign({}, def.settings.weights, own.weights || {});
+    d.site = Object.assign({}, def.site, d.site || {});
+    // Version 1 products used "Product"/"Service" and had no online fields
+    d.products.forEach((p) => {
+      if (p.type === 'Product') p.type = 'Physical product';
+      if (!KINDS.includes(p.type)) p.type = 'Service';
+      if (!p.online) p.online = 'No';
+    });
+    d.version = 2;
     return d;
   }
 
-  function load() {
-    const ls = storage();
-    let raw = null;
-    try { raw = ls && ls.getItem(KEY); } catch (e) { memoryOnly = true; }
-    if (raw) {
-      try { data = normalise(JSON.parse(raw)); return data; } catch (e) { /* fall through to sample data */ }
-    }
-    data = SEED.build();
-    save();
-    return data;
-  }
+  function init(d) { data = normalise(d); listeners.forEach((fn) => fn(data)); return data; }
+  function get() { return data; }
+  function clear() { data = null; }
 
   function save() {
-    const ls = storage();
-    try { if (ls) ls.setItem(KEY, JSON.stringify(data)); else memoryOnly = true; } catch (e) { memoryOnly = true; }
+    if (G.VAULT && VAULT.isUnlocked()) {
+      VAULT.write(data).catch((err) => { if (onSaveError) onSaveError(err); });
+    }
     listeners.forEach((fn) => fn(data));
   }
 
-  function get() { return data || load(); }
-
-  /** Rules that run whenever a record is saved. */
+  /* ---------- Rules that run whenever a record is saved ---------- */
+  const PAID = ['Paid', 'Fulfilled'];
   const HOOKS = {
-    invoices(rec, before, d) {
-      linkPayment(d, rec, 'invoiceId', 'Income', 'Sales', 'Payment ' + rec.number);
-    },
-    bills(rec, before, d) {
-      linkPayment(d, rec, 'billId', 'Expense', rec.category || 'Other expense', rec.supplier);
-    },
+    invoices(rec, before, d) { linkPayment(d, rec, 'invoiceId', rec.status === 'Paid', rec.paidDate || U.offset(0), 'Income', 'Sales', 'Payment ' + rec.number, rec.amount); if (rec.status === 'Paid' && !rec.paidDate) rec.paidDate = U.offset(0); if (rec.status !== 'Paid') delete rec.paidDate; },
+    bills(rec, before, d) { linkPayment(d, rec, 'billId', rec.status === 'Paid', rec.paidDate || U.offset(0), 'Expense', rec.category || 'Other expense', rec.supplier, rec.amount); if (rec.status === 'Paid' && !rec.paidDate) rec.paidDate = U.offset(0); if (rec.status !== 'Paid') delete rec.paidDate; },
     jobs(rec) {
       if (rec.status === 'Done' && !rec.completedDate) rec.completedDate = U.offset(0);
       if (rec.status !== 'Done') delete rec.completedDate;
@@ -60,21 +55,46 @@
         d.compliance.push(Object.assign({}, rec, { id: U.uid(), status: 'Open', dueDate: U.iso(next) }));
         return 'Done. The next one is due ' + U.fmtDate(U.iso(next)) + '.';
       }
-    }
+    },
+    orders(rec, before, d) {
+      const prod = d.products.find((p) => p.id === rec.productId);
+      rec.qty = Math.max(1, Number(rec.qty) || 1);
+      if (!(Number(rec.total) > 0) && prod) rec.total = Math.round((Number(prod.price) || 0) * rec.qty * 100) / 100;
+      if (rec.status === 'Fulfilled' && !rec.fulfilledDate) rec.fulfilledDate = U.offset(0);
+      if (rec.status !== 'Fulfilled') delete rec.fulfilledDate;
+      const paid = PAID.includes(rec.status);
+      linkPayment(d, rec, 'orderId', paid, rec.date, 'Income', 'Sales', 'Online order ' + rec.number, rec.total);
+      // Stock: take physical items out once when paid, put them back if refunded or cancelled
+      const msgs = [];
+      const applied = Number(rec.stockApplied) || 0;
+      const want = paid && prod && prod.type === 'Physical product' ? rec.qty : 0;
+      const changed = !!before && before.productId !== rec.productId;
+      const beforeProd = changed ? d.products.find((p) => p.id === before.productId) : null;
+      if (beforeProd && applied && beforeProd.type === 'Physical product') beforeProd.stockQty = (Number(beforeProd.stockQty) || 0) + applied;
+      const base = changed ? 0 : applied;
+      if (prod && prod.type === 'Physical product' && want !== base) {
+        prod.stockQty = (Number(prod.stockQty) || 0) - (want - base);
+        if (want - base > 0 && prod.stockQty <= 0) msgs.push(prod.name + ' is now out of stock online.');
+        else if (want - base < 0) msgs.push((base - want) + ' × ' + prod.name + ' put back into stock.');
+      }
+      if (want) rec.stockApplied = want; else delete rec.stockApplied;
+      return msgs.join(' ') || undefined;
+    },
+    pages(rec) {
+      if (!rec.slug) rec.slug = rec.title;
+      rec.slug = String(rec.slug).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'page';
+    },
+    discounts(rec) { rec.code = String(rec.code || '').trim().toUpperCase().replace(/\s+/g, ''); }
   };
 
-  // Paid invoices and bills create a matching bank transaction (and remove it if un-paid).
-  function linkPayment(d, rec, linkKey, type, category, description) {
+  // Paid invoices, bills and orders create a matching bank transaction (and remove it if un-paid).
+  function linkPayment(d, rec, linkKey, paid, date, type, category, description, amount) {
     const existing = d.transactions.find((t) => t[linkKey] === rec.id);
-    if (rec.status === 'Paid') {
-      if (!rec.paidDate) rec.paidDate = U.offset(0);
+    if (paid) {
       const tx = existing || { id: U.uid(), [linkKey]: rec.id };
-      Object.assign(tx, { date: rec.paidDate, type, category, description, amount: Number(rec.amount) || 0 });
+      Object.assign(tx, { date, type, category, description, amount: Number(amount) || 0 });
       if (!existing) d.transactions.push(tx);
-    } else {
-      delete rec.paidDate;
-      if (existing) d.transactions = d.transactions.filter((t) => t !== existing);
-    }
+    } else if (existing) d.transactions = d.transactions.filter((t) => t !== existing);
   }
 
   function clean(coll, rec) {
@@ -87,7 +107,7 @@
     return rec;
   }
 
-  /** Insert or update. Returns a message from any hook (or undefined). */
+  /** Insert or update. Returns a message from any rule (or undefined). */
   function upsert(coll, rec) {
     const d = get();
     rec = clean(coll, Object.assign({}, rec));
@@ -95,36 +115,43 @@
     const before = idx >= 0 ? Object.assign({}, d[coll][idx]) : null;
     if (!rec.id) rec.id = U.uid();
     const msg = HOOKS[coll] ? HOOKS[coll](rec, before, d) : undefined;
-    if (idx >= 0) d[coll][idx] = rec; else d[coll].push(rec);
+    const at = d[coll].findIndex((x) => x.id === rec.id);
+    if (at >= 0) d[coll][at] = rec; else d[coll].push(rec);
     save();
     return msg;
   }
 
   function remove(coll, id) {
     const d = get();
+    const rec = d[coll].find((x) => x.id === id);
     d[coll] = d[coll].filter((x) => x.id !== id);
-    if (coll === 'invoices') d.transactions = d.transactions.filter((t) => t.invoiceId !== id);
-    if (coll === 'bills') d.transactions = d.transactions.filter((t) => t.billId !== id);
-    if (coll === 'customers') {
-      ['invoices', 'deals', 'jobs'].forEach((c) => d[c].forEach((r) => { if (r.customerId === id) r.customerId = ''; }));
+    const unlink = { invoices: 'invoiceId', bills: 'billId', orders: 'orderId' }[coll];
+    if (unlink) d.transactions = d.transactions.filter((t) => t[unlink] !== id);
+    if (coll === 'orders' && rec && rec.stockApplied) {
+      const p = d.products.find((x) => x.id === rec.productId);
+      if (p) p.stockQty = (Number(p.stockQty) || 0) + Number(rec.stockApplied);
     }
+    if (coll === 'customers') ['invoices', 'deals', 'jobs'].forEach((c) => d[c].forEach((r) => { if (r.customerId === id) r.customerId = ''; }));
+    if (coll === 'products') ['orders', 'enquiries', 'posts'].forEach((c) => d[c].forEach((r) => { if (r.productId === id) r.productId = ''; }));
     save();
   }
 
   function setSettings(patch) { Object.assign(get().settings, patch); save(); }
+  function setSite(patch) { Object.assign(get().site, patch); save(); }
   function setAlertState(key, state) { const a = get().meta.alerts; if (state) a[key] = state; else delete a[key]; save(); }
 
-  function resetSample() { data = SEED.build(); save(); }
-  function startEmpty() { data = SEED.empty(get().settings); save(); }
+  function resetSample() { const keepAuto = data && data.settings.autoLockMinutes; data = normalise(SEED.build()); if (keepAuto != null) data.settings.autoLockMinutes = keepAuto; save(); }
+  function startEmpty() { const s = data.settings; data = normalise(SEED.empty()); data.settings.ownerName = s.ownerName; data.settings.autoLockMinutes = s.autoLockMinutes; save(); }
   function exportJSON() { return JSON.stringify(get(), null, 2); }
   function importJSON(text) {
     const parsed = JSON.parse(text);
     if (!parsed || typeof parsed !== 'object' || !parsed.settings) throw new Error('This file is not a Business Command Centre backup.');
     data = normalise(parsed); save();
   }
+  function sizeBytes() { try { return JSON.stringify(data).length; } catch (e) { return 0; } }
 
-  (typeof window !== 'undefined' ? window : globalThis).STORE = {
-    load, get, save, upsert, remove, setSettings, setAlertState, resetSample, startEmpty, exportJSON, importJSON,
-    onChange: (fn) => listeners.push(fn), isMemoryOnly: () => memoryOnly
+  G.STORE = {
+    normalise, init, get, clear, save, upsert, remove, setSettings, setSite, setAlertState, resetSample, startEmpty, exportJSON, importJSON, sizeBytes,
+    onChange: (fn) => listeners.push(fn), onSaveError: (fn) => { onSaveError = fn; }
   };
 })();

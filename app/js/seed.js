@@ -19,7 +19,8 @@
       weeklyFixedCosts: 12500,
       expectedWeeklyReceipts: 35000,
       expectedWeeklySupplierCosts: 20000,
-      weights: { cash: 20, profit: 15, growth: 15, customers: 10, operations: 10, people: 10, compliance: 10, strategy: 10 }
+      autoLockMinutes: 30,
+      weights: Object.assign({}, defaults().settings.weights)
     };
 
     // ---- Customers
@@ -46,6 +47,25 @@
       return customers[0];
     };
     const north = customers[1], lakeside = customers[5], coast = customers[0];
+
+    // ---- Products and services
+    const P = (name, type, price, unitCost, unitsSoldMonth, extra) => Object.assign({ id: id('p'), name, type, price, unitCost, unitsSoldMonth, online: 'No', category: '', priceLabel: '', compareAtPrice: 0, stockQty: '', stripeLink: '', summary: '', description: '', image: '', seoTitle: '', seoDescription: '' }, extra || {});
+    const products = [
+      P('Call-out and first hour', 'Booking or quote', 165, 72, 120, { online: 'Yes', category: 'Electrical services', priceLabel: 'from $165', summary: 'A licensed electrician at your door, usually within 24 hours.', description: 'Book a call-out for faults, repairs, new power points or anything electrical. The first hour of labour is included; we quote any extra work before we start.' }),
+      P('Additional labour hour', 'Service', 110, 64, 410),
+      P('Switchboard upgrade', 'Booking or quote', 2450, 1530, 9, { online: 'Yes', category: 'Electrical services', priceLabel: 'from $2,450', summary: 'Replace an old fuse box with a modern, safe switchboard.', description: 'Includes safety switches (RCBOs) on every circuit, labelling and a certificate of compliance. Send a photo of your current board for a fixed quote.' }),
+      P('LED downlight supply and install', 'Service', 85, 38, 260, { online: 'Yes', category: 'Lighting', priceLabel: 'per light, installed', summary: 'Energy-efficient 10W LED downlights, supplied and fitted.', description: 'Dimmable, warm or cool white, with a 5-year warranty. Minimum of 4 lights per visit.' }),
+      P('Smoke alarm compliance package', 'Service', 690, 410, 22, { online: 'Yes', category: 'Safety', summary: 'Interconnected 240V smoke alarms to meet Queensland rules.', description: 'Supply and install of up to 4 interconnected photoelectric smoke alarms, testing and a compliance certificate for landlords and sellers.' }),
+      P('EV charger install', 'Booking or quote', 1950, 1290, 7, { online: 'Yes', category: 'EV and solar', priceLabel: 'from $1,950', summary: 'Fast home charging for your electric car.', description: '7kW wall charger, supplied and installed, including a load check of your switchboard. Final price depends on cable run.' }),
+      P('Test and tag (per item)', 'Service', 8.5, 3.2, 640),
+      P('Emergency lighting service', 'Service', 480, 350, 14),
+      P('LED downlight kit, 10 pack', 'Physical product', 149, 72, 0, { online: 'Yes', category: 'Shop', compareAtPrice: 179, stockQty: 38, summary: 'Ten dimmable 10W LED downlights for DIY-ready fittings.', description: '90mm cut-out, tri-colour switchable, 5-year warranty. Installation must be done by a licensed electrician.' }),
+      P('Smart Wi-Fi light switch', 'Physical product', 89, 41, 0, { online: 'Yes', category: 'Shop', stockQty: 4, summary: 'Control lights from your phone or voice assistant.', description: 'Works with Google Home and Alexa. Fits a standard Australian wall plate. Licensed installation required.' }),
+      P('USB-C power point', 'Physical product', 59, 24, 0, { online: 'Yes', category: 'Shop', stockQty: 0, summary: 'Double power point with fast-charging USB-C and USB-A.', description: '30W USB-C fast charging. White finish. Licensed installation required.' }),
+      P('Home electrical safety checklist (PDF)', 'Digital product', 19, 0, 0, { online: 'Yes', category: 'Guides', summary: 'A 12-page guide to spotting electrical hazards at home.', description: 'Instant download. Covers switchboards, safety switches, smoke alarms, extension leads and when to call an electrician.', deliveryInfo: 'Set the Stripe Payment Link confirmation page to the download link.' }),
+      P('Gift voucher, $100', 'Digital product', 100, 0, 0, { online: 'Yes', category: 'Gift vouchers', summary: 'A gift for any job or product. Valid for 3 years.', description: 'Emailed instantly after payment with a unique code.' })
+    ];
+    const prodBy = (name) => products.find((x) => x.name === name);
 
     // ---- Invoices over the last ~6 months
     const invoices = []; let invNo = 1040;
@@ -111,6 +131,29 @@
       if (d0 < 0) transactions.push({ id: id('t'), date: off(d0), type: 'Expense', category: 'Insurance', description: 'Insurance premiums (monthly)', amount: 1150 });
     }
     transactions.push({ id: id('t'), date: off(-40), type: 'Income', category: 'Other income', description: 'Scrap copper recycling', amount: 1840 });
+    // ---- Online orders (paid ones add bank transactions)
+    const people = ['Hannah Wells', 'Marcus Chen', 'Priya Kapoor', 'Tom Russo', 'Ella Brooks', 'Noah Fraser', 'Aisha Rahman', 'Jack Doyle', 'Grace Turner', 'Leo Martin', 'Chloe Adams', 'Sam Okafor', 'Ruby Nguyen', 'Oliver Grant', 'Mia Fischer', 'Ethan Clarke'];
+    const sellable = [['LED downlight kit, 10 pack', 6], ['Smart Wi-Fi light switch', 4], ['USB-C power point', 3], ['Home electrical safety checklist (PDF)', 5], ['Gift voucher, $100', 2], ['Smoke alarm compliance package', 2], ['LED downlight supply and install', 2]];
+    const pickSellable = () => { const t = U.sum(sellable, (x) => x[1]); let r = R() * t; for (const x of sellable) { r -= x[1]; if (r <= 0) return prodBy(x[0]); } return prodBy(sellable[0][0]); };
+    const orders = []; let ordNo = 1000;
+    for (let day = -75; day <= 0; day += between(1, 4)) {
+      const p = pickSellable(), who = pick(people);
+      const qty = p.type === 'Physical product' ? between(1, 3) : p.name.startsWith('LED downlight supply') ? between(4, 12) : 1;
+      const code = R() < 0.18 ? (day > -20 ? 'SUMMER10' : 'WELCOME15') : '';
+      let total = p.price * qty; if (code === 'SUMMER10') total = Math.round(total * 0.9 * 100) / 100; if (code === 'WELCOME15') total = Math.max(0, total - 15);
+      const fulfilment = p.type === 'Physical product' ? (R() < 0.8 ? 'Ship' : 'Pick up') : p.type === 'Digital product' ? 'Digital delivery' : 'Book service';
+      const o = { id: id('o'), number: 'ORD-' + (++ordNo), date: off(day), customerName: who, email: who.split(' ')[0].toLowerCase() + '.' + who.split(' ')[1][0].toLowerCase() + '@example.com', phone: '', channel: 'Online store', productId: p.id, qty, total, discountCode: code, fulfilment, externalId: 'pi_sample' + ordNo, notes: '' };
+      if (fulfilment === 'Ship') o.address = between(2, 140) + ' ' + pick(['Ocean St', 'Kingfisher Rd', 'Banksia Ave', 'Station Rd', 'Hill Pde']) + ', ' + pick(['Wynnum', 'Manly', 'Carina', 'Coorparoo', 'Bulimba']) + ' QLD';
+      if (day > -3) o.status = fulfilment === 'Digital delivery' ? 'Fulfilled' : 'Paid';
+      else o.status = 'Fulfilled';
+      if (o.status === 'Fulfilled') { o.fulfilledDate = off(Math.min(0, day + (fulfilment === 'Digital delivery' ? 0 : between(1, 3)))); if (fulfilment === 'Ship') o.tracking = 'AP' + between(100000000, 999999999); }
+      if (p.type === 'Physical product') o.stockApplied = qty;
+      orders.push(o);
+    }
+    orders[3].status = 'Refunded'; orders[3].notes = 'Customer bought the wrong size.'; delete orders[3].stockApplied;
+    orders.push({ id: id('o'), number: 'ORD-' + (++ordNo), date: off(0), customerName: 'Daniel Ward', email: 'daniel.w@example.com', channel: 'Phone', productId: prodBy('Smoke alarm compliance package').id, qty: 1, total: 690, status: 'New', fulfilment: 'Book service', discountCode: '', notes: 'Sent a payment link by text; waiting for payment.' });
+    orders.filter((o) => o.status === 'Paid' || o.status === 'Fulfilled').forEach((o) => transactions.push({ id: id('t'), date: o.date, type: 'Income', category: 'Sales', description: 'Online order ' + o.number, amount: o.total, orderId: o.id }));
+
     transactions.sort((a, b) => b.date.localeCompare(a.date));
     // Opening balance chosen so today's bank balance is about $184k
     const net = U.sum(transactions, (t) => (t.type === 'Income' ? 1 : -1) * t.amount);
@@ -139,12 +182,6 @@
       { id: id('m'), name: 'Letterbox drop, new estate', channel: 'Print', startDate: off(-40), endDate: off(-35), spend: 1900, leads: 9, customersWon: 1 }
     ];
 
-    const products = [
-      ['Call-out and first hour', 'Service', 165, 72, 120], ['Additional labour hour', 'Service', 110, 64, 410],
-      ['Switchboard upgrade', 'Service', 2450, 1530, 9], ['LED downlight supply and install', 'Product', 85, 38, 260],
-      ['Smoke alarm compliance package', 'Service', 690, 410, 22], ['EV charger install', 'Service', 1950, 1290, 7],
-      ['Test and tag (per item)', 'Service', 8.5, 3.2, 640], ['Emergency lighting service', 'Service', 480, 350, 14]
-    ].map(([name, type, price, unitCost, unitsSoldMonth]) => ({ id: id('p'), name, type, price, unitCost, unitsSoldMonth }));
 
     // ---- Jobs
     const jobTitles = ['Switchboard upgrade', 'Lighting retrofit', 'Fault finding', 'Smoke alarm compliance', 'Power points install', 'Data cabling', 'EV charger install', 'Emergency lighting test', 'Kitchen circuits', 'Carpark lighting repair'];
@@ -251,21 +288,100 @@
       ['Quote template', 'Template', 'Priya', -60], ['Employee onboarding pack', 'Template', 'Priya', -110]
     ].map(([title, category, owner, d]) => ({ id: id('f'), title, category, owner, link: '', updated: off(d) }));
 
+    const enquiries = [
+      { date: off(0), name: 'Karen Liu', email: 'karen.l@example.com', phone: '0412 555 019', type: 'Quote', productId: prodBy('Switchboard upgrade').id, preferredDate: off(9), message: 'Old ceramic fuses, 1970s house. Can send photos.', status: 'New', value: 2600 },
+      { date: off(-1), name: 'Ben Hughes', email: 'ben.h@example.com', phone: '0423 555 871', type: 'Booking', productId: prodBy('Call-out and first hour').id, preferredDate: off(2), message: 'Power points in the kitchen stopped working.', status: 'New', value: 300 },
+      { date: off(-3), name: 'Strata manager, Bay Towers', email: 'manager@example.com', phone: '', type: 'Quote', productId: prodBy('LED downlight supply and install').id, preferredDate: '', message: 'Common area lighting upgrade, about 60 lights.', status: 'New', value: 5100 },
+      { date: off(-5), name: 'Olivia Park', email: 'olivia.p@example.com', phone: '0433 555 210', type: 'Quote', productId: prodBy('EV charger install').id, preferredDate: off(14), message: 'Garage is 12m from the switchboard.', status: 'Quoted', value: 2300 },
+      { date: off(-8), name: 'Raj Singh', email: 'raj.s@example.com', phone: '', type: 'Booking', productId: prodBy('Call-out and first hour').id, preferredDate: off(-4), message: 'Ceiling fan install.', status: 'Won', value: 330 },
+      { date: off(-10), name: 'Fiona Blake', email: 'fiona.b@example.com', phone: '', type: 'Question', productId: prodBy('Smart Wi-Fi light switch').id, preferredDate: '', message: 'Does this work with two-way switching?', status: 'Contacted', value: 0 },
+      { date: off(-12), name: 'Coastal Cafe Co', email: 'hello@example.com', phone: '', type: 'Quote', productId: prodBy('Switchboard upgrade').id, preferredDate: '', message: 'Need three-phase for a new oven.', status: 'Lost', value: 4200 },
+      { date: off(-15), name: 'James Porter', email: 'james.p@example.com', phone: '', type: 'Booking', productId: prodBy('Smoke alarm compliance package').id, preferredDate: off(-9), message: 'Rental property, tenants home after 3pm.', status: 'Booked', value: 690 }
+    ].map((x) => Object.assign({ id: id('q') }, x));
+
+    const discounts = [
+      { code: 'SUMMER10', description: 'Summer sale on the online shop', kind: 'Percent', value: 10, startDate: off(-20), endDate: off(5), limit: 0, showOnSite: 'Yes' },
+      { code: 'WELCOME15', description: '$15 off a first online order', kind: 'Amount', value: 15, startDate: off(-120), endDate: off(240), limit: 0, showOnSite: 'No' },
+      { code: 'SPRING20', description: 'Spring promotion', kind: 'Percent', value: 20, startDate: off(-80), endDate: off(-50), limit: 50, showOnSite: 'No' }
+    ].map((x) => Object.assign({ id: id('z') }, x));
+
+    const pages = [
+      { title: 'About us', slug: 'about', menu: 'Yes', published: 'Yes', order: 1, seoDescription: 'Family-owned licensed electricians serving Brisbane bayside since 2013.', body: 'We are a family-owned team of licensed electricians serving Brisbane\'s bayside suburbs since 2013.\n\nEvery job is done by our own qualified staff, never subcontracted, and backed by a workmanship guarantee.\n\n## Why customers choose us\n- Upfront, fixed quotes before we start\n- On time, or we call ahead\n- Clean, tidy and fully insured\n- Certificates of compliance on every job' },
+      { title: 'Shipping and returns', slug: 'shipping', menu: 'Yes', published: 'Yes', order: 2, seoDescription: 'Delivery times, costs and our 30-day returns policy.', body: 'Orders placed before 2pm on weekdays are sent the same day by Australia Post.\n\n## Delivery\n- Standard delivery: 2 to 5 business days, $9.95\n- Free delivery on orders over $150\n- Free pick-up from our Wynnum workshop\n\n## Returns\nUnopened items can be returned within 30 days for a full refund. Contact us first so we can send a return label.' },
+      { title: 'Questions and answers', slug: 'faq', menu: 'Yes', published: 'Yes', order: 3, seoDescription: 'Answers to common questions about bookings, quotes and products.', body: '## Can I install the products myself?\nNo. In Australia, fixed wiring must be installed by a licensed electrician. We can install anything we sell.\n\n## How quickly can you come out?\nMost call-outs are booked within 24 hours. Emergencies are prioritised.\n\n## Do you give fixed quotes?\nYes. For bigger jobs we quote a fixed price before work starts.' },
+      { title: 'Terms and conditions', slug: 'terms', menu: 'No', published: 'Yes', order: 8, seoDescription: '', body: 'These terms apply to purchases from our online store. Prices include GST. Our goods come with guarantees that cannot be excluded under the Australian Consumer Law.' },
+      { title: 'Privacy policy', slug: 'privacy', menu: 'No', published: 'Yes', order: 9, seoDescription: '', body: 'We collect your name, contact details and address only to process orders and bookings. Payments are handled by Stripe; we never see or store your card details. We do not sell your information.' }
+    ].map((x) => Object.assign({ id: id('w') }, x));
+
+    const posts = [
+      [-40, 'Facebook', 'Before and after: 1970s switchboard upgrade in Manly', 'Posted', 'Switchboard upgrade', 2140, 63],
+      [-33, 'Instagram', 'Reel: how to test your safety switch in 30 seconds', 'Posted', '', 5820, 41],
+      [-27, 'Google Business', 'Summer hours and emergency call-out number', 'Posted', 'Call-out and first hour', 910, 38],
+      [-21, 'Email newsletter', 'Summer sale: 10% off the online shop with SUMMER10', 'Posted', 'LED downlight kit, 10 pack', 1460, 122],
+      [-17, 'Instagram', 'Customer story: EV charger for a new Tesla owner', 'Posted', 'EV charger install', 3310, 27],
+      [-12, 'Facebook', 'Smoke alarm rules for Queensland landlords explained', 'Posted', 'Smoke alarm compliance package', 2680, 95],
+      [-6, 'LinkedIn', 'We are hiring a fourth licensed electrician', 'Posted', '', 1190, 44],
+      [-2, 'Instagram', 'Smart switch demo with Google Home', 'Scheduled', 'Smart Wi-Fi light switch', 0, 0],
+      [1, 'Facebook', 'Christmas lights safety tips', 'Scheduled', 'Home electrical safety checklist (PDF)', 0, 0],
+      [4, 'Google Business', 'Holiday closing dates', 'Scheduled', '', 0, 0],
+      [8, 'Email newsletter', 'Gift vouchers for Christmas', 'Drafted', 'Gift voucher, $100', 0, 0],
+      [15, 'Blog', 'Is your switchboard ready for solar and an EV?', 'Idea', 'Switchboard upgrade', 0, 0],
+      [22, 'Instagram', 'Meet the team: apprentice spotlight', 'Idea', '', 0, 0]
+    ].map(([d, channel, title, status, prod, reach, clicks]) => ({ id: id('v'), date: off(d), channel, title, status, productId: prod ? prodBy(prod).id : '', link: '', reach, clicks }));
+
+    const reviews = [
+      [-3, 'Google', 'Hannah W.', 5, 'Fast, tidy and explained everything. Switchboard looks great.', '', 'No'],
+      [-6, 'Google', 'Marcus C.', 2, 'Electrician arrived two hours late without a call.', '', 'No'],
+      [-9, 'Facebook', 'Aisha R.', 5, 'The smart switches are brilliant and install was quick.', '', 'No'],
+      [-14, 'Google', 'Tom R.', 5, 'Fixed a fault two other electricians could not find.', 'Thanks Tom, glad we tracked it down!', 'Yes'],
+      [-21, 'Website', 'Ella B.', 4, 'Good value LED kit, quick delivery.', 'Thanks Ella!', 'No'],
+      [-30, 'Google', 'Noah F.', 5, 'Professional from quote to finish. Highly recommend.', 'Thank you Noah, it was a pleasure.', 'Yes'],
+      [-44, 'Google', 'Grace T.', 5, 'Smoke alarms done in an hour, certificate emailed the same day.', 'Thanks Grace!', 'Yes'],
+      [-58, 'Facebook', 'Leo M.', 3, 'Good work but the quote took a week to arrive.', 'Fair feedback Leo, we have sped up our quoting.', 'No'],
+      [-70, 'Google', 'Chloe A.', 5, 'EV charger installed neatly, great advice on the best spot.', 'Thanks Chloe, enjoy the car!', 'Yes'],
+      [-85, 'Google', 'Ruby N.', 5, 'Friendly, on time and tidy.', 'Thank you Ruby!', 'No'],
+      [-100, 'Google', 'Oliver G.', 4, 'Solid job, a bit pricier than expected.', 'Thanks Oliver.', 'No'],
+      [-130, 'Website', 'Mia F.', 5, 'The safety checklist was really useful.', 'Glad it helped, Mia!', 'No'],
+      [-160, 'Google', 'Ethan C.', 5, 'Best electricians in the bayside, no question.', 'Cheers Ethan!', 'No']
+    ].map(([d, platform, customer, rating, text, response, showOnSite]) => ({ id: id('u'), date: off(d), platform, customer, rating: String(rating), text, response, showOnSite }));
+
+    const site = defaults().site;
+
     return {
-      version: 1, createdAt: new Date().toISOString(), settings,
+      version: 2, createdAt: new Date().toISOString(), settings, site, orders, enquiries, discounts, pages, posts, reviews,
       invoices, bills, transactions, customers, deals, campaigns, products, jobs, inventory, projects,
       tasks, assets, staff, compliance, risks, goals, documents,
       meta: { alerts: {}, sample: true }
     };
   }
 
+  /** Default settings and website details (used for new data and to fill gaps in older saved data). */
+  function defaults() {
+    return {
+      settings: { businessName: 'My business', ownerName: '', industry: '', openingBalance: 0, cashBuffer: 0, monthlyRevenueTarget: 0, grossMarginTarget: 40, weeklyFixedCosts: 0, expectedWeeklyReceipts: 0, expectedWeeklySupplierCosts: 0, autoLockMinutes: 30,
+        weights: { cash: 20, profit: 15, growth: 15, customers: 10, operations: 10, people: 10, compliance: 10, strategy: 10, online: 10 } },
+      site: {
+        storeName: 'Ridgeline Electrical', tagline: 'Licensed electricians and electrical supplies, Brisbane bayside',
+        heroTitle: 'Safe, tidy electrical work, booked in minutes', heroText: 'Book a licensed electrician, get a fixed quote or shop energy-saving products online.',
+        brandColor: '#0F766E', accentColor: '#F59E0B',
+        email: 'hello@example.com', phone: '07 3555 0199', address: '12 Example St, Wynnum QLD 4178', hours: 'Mon to Fri 7am–5pm · Sat 8am–12pm', serviceArea: 'Brisbane bayside and eastern suburbs',
+        abn: '', licence: 'Electrical contractor licence 00000',
+        facebook: '', instagram: '', linkedin: '', google: '',
+        announcement: 'Free delivery on online orders over $150', shippingNote: 'Ships in 1–2 business days from Wynnum, QLD.',
+        metaDescription: 'Licensed Brisbane bayside electricians: switchboard upgrades, EV chargers, smoke alarms and LED lighting. Book online or shop energy-saving products.',
+        siteUrl: '', enquiryEndpoint: ''
+      }
+    };
+  }
+
   function empty(base) {
-    const s = base || build().settings;
-    const d = { version: 1, createdAt: new Date().toISOString(), meta: { alerts: {}, sample: false } };
+    const s = base || defaults().settings;
+    const d = { version: 2, createdAt: new Date().toISOString(), meta: { alerts: {}, sample: false } };
     COLLECTIONS.forEach((k) => { d[k] = []; });
+    d.site = Object.assign({}, defaults().site, { storeName: '', tagline: '', heroTitle: '', heroText: '', email: '', phone: '', address: '', hours: '', serviceArea: '', licence: '', announcement: '', shippingNote: '', metaDescription: '' });
     d.settings = Object.assign({}, s, { businessName: 'My business', ownerName: '', industry: '', openingBalance: 0, cashBuffer: 0, monthlyRevenueTarget: 0, weeklyFixedCosts: 0, expectedWeeklyReceipts: 0, expectedWeeklySupplierCosts: 0 });
     return d;
   }
 
-  (typeof window !== 'undefined' ? window : globalThis).SEED = { build, empty };
+  (typeof window !== 'undefined' ? window : globalThis).SEED = { build, empty, defaults };
 })();
